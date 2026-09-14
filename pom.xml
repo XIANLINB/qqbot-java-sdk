@@ -181,7 +181,7 @@
                 <version>3.2.7</version>
                 <configuration>
                     <!-- 指定用于签名的 GPG 密钥（长 key id） -->
-                    <keyname>4bbb889145f24861b7c90e83</keyname>
+                    <keyname>797BEB17E74F015C3288FEAA51C2C4203DAD7050</keyname>
                     <gpgArguments>
                         <arg>--pinentry-mode</arg>
                         <arg>loopback</arg>
