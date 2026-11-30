@@ -52,6 +52,12 @@ public class XuanjiProperties {
     /** 事件处理线程池配置 */
     private final Event event = new Event();
 
+    /** 日志配置 */
+    private final Log log = new Log();
+
+    /** 重试配置 */
+    private final Retry retry = new Retry();
+
     /** @deprecated 旧单机器人 WebSocket 配置，bots 为空时兼容使用 */
     @Deprecated
     private final Websocket websocket = new Websocket();
@@ -80,6 +86,14 @@ public class XuanjiProperties {
         return event;
     }
 
+    public Log getLog() {
+        return log;
+    }
+
+    public Retry getRetry() {
+        return retry;
+    }
+
     /**
      * 解析全部机器人：bots 列表优先；为空时从旧 websocket/webhook 节点合成。
      *
@@ -97,6 +111,8 @@ public class XuanjiProperties {
             e.setAppId(resolveAppId(true));
             e.setAppSecret(resolveAppSecret(true));
             e.setIntents(websocket.getIntents());
+            e.setSubscribeAll(websocket.getSubscribeAll());
+            e.setEvents(websocket.getEvents());
             out.add(e);
         }
         if (webhook.isEnable() && !resolveAppId(false).isBlank()) {
@@ -127,6 +143,12 @@ public class XuanjiProperties {
         private String appSecret = "";
         /** WebSocket 事件订阅名列表，默认 SDK 全部支持 */
         private List<String> intents = new ArrayList<>();
+        /** 是否订阅全部事件：默认 true；false 时必须配置 events（或旧的 intents） */
+        private Boolean subscribeAll;
+        /** 指定订阅的事件 intent 名（subscribe-all=false 时生效） */
+        private List<String> events = new ArrayList<>();
+        /** 该机器人独立的事件线程池大小；null 或 0 表示使用共享池 */
+        private Integer eventPoolSize;
         /** Webhook 回调路径；mode=webhook 时必配（或配全局 xuanji.webhook.path），websocket 忽略 */
         private String path = "";
 
@@ -178,6 +200,59 @@ public class XuanjiProperties {
             this.intents = intents;
         }
 
+        /**
+         * 是否订阅全部事件。
+         * <p>
+         * 未显式配置时：配了 events / intents 视为「不全订阅」，否则订阅全部。
+         *
+         * @return true 表示订阅全部
+         */
+        public boolean isSubscribeAll() {
+            if (subscribeAll != null) {
+                return subscribeAll;
+            }
+            return resolveEvents().isEmpty();
+        }
+
+        public Boolean getSubscribeAll() {
+            return subscribeAll;
+        }
+
+        public void setSubscribeAll(Boolean subscribeAll) {
+            this.subscribeAll = subscribeAll;
+        }
+
+        public List<String> getEvents() {
+            return events;
+        }
+
+        public void setEvents(List<String> events) {
+            this.events = events;
+        }
+
+        /**
+         * 生效的事件名单：events 优先，其次兼容旧的 intents。
+         *
+         * @return 事件（intent）名列表，可能为空
+         */
+        public List<String> resolveEvents() {
+            if (events != null && !events.isEmpty()) {
+                return events;
+            }
+            if (intents != null && !intents.isEmpty()) {
+                return intents;
+            }
+            return List.of();
+        }
+
+        public Integer getEventPoolSize() {
+            return eventPoolSize;
+        }
+
+        public void setEventPoolSize(Integer eventPoolSize) {
+            this.eventPoolSize = eventPoolSize;
+        }
+
         /** @return Webhook 回调路径（trim 后；空表示未配置） */
         public String getPath() {
             return path == null ? "" : path.trim();
@@ -198,8 +273,51 @@ public class XuanjiProperties {
         private String appSecret = "";
         /** 事件订阅名列表，默认 SDK 全部支持 */
         private List<String> intents = new ArrayList<>();
+        /** 是否订阅全部事件，默认 true；false 时必须配置 events */
+        private Boolean subscribeAll;
+        /** 指定订阅的事件 intent 名（subscribe-all=false 时生效） */
+        private List<String> events = new ArrayList<>();
         /** 首连失败是否让应用启动失败；false 时转后台退避重试（默认 true） */
         private boolean failFast = true;
+
+        /**
+         * @return 是否订阅全部事件
+         */
+        public boolean isSubscribeAll() {
+            if (subscribeAll != null) {
+                return subscribeAll;
+            }
+            return resolveEvents().isEmpty();
+        }
+
+        public Boolean getSubscribeAll() {
+            return subscribeAll;
+        }
+
+        public void setSubscribeAll(Boolean subscribeAll) {
+            this.subscribeAll = subscribeAll;
+        }
+
+        public List<String> getEvents() {
+            return events;
+        }
+
+        public void setEvents(List<String> events) {
+            this.events = events;
+        }
+
+        /**
+         * @return 生效的事件名单（events 优先，兼容旧 intents）
+         */
+        public List<String> resolveEvents() {
+            if (events != null && !events.isEmpty()) {
+                return events;
+            }
+            if (intents != null && !intents.isEmpty()) {
+                return intents;
+            }
+            return List.of();
+        }
 
         public boolean isEnable() {
             return enable;
@@ -286,8 +404,10 @@ public class XuanjiProperties {
 
     /** 调试开关。 */
     public static class Debug {
-        /** 是否打印原始报文（WS 与 Webhook 统一在 Events 输出），默认 false */
-        private boolean rawPayload = false;
+        /** 是否打印原始报文（WS 与 Webhook 统一在 Events 输出），默认 true */
+        private boolean rawPayload = true;
+        /** 原始报文单条最大长度（字符），默认 4000；<=0 不截断 */
+        private int rawMaxLength = 4000;
 
         public boolean isRawPayload() {
             return rawPayload;
@@ -295,6 +415,14 @@ public class XuanjiProperties {
 
         public void setRawPayload(boolean rawPayload) {
             this.rawPayload = rawPayload;
+        }
+
+        public int getRawMaxLength() {
+            return rawMaxLength;
+        }
+
+        public void setRawMaxLength(int rawMaxLength) {
+            this.rawMaxLength = rawMaxLength;
         }
     }
 
@@ -336,6 +464,8 @@ public class XuanjiProperties {
     public static class Event {
         /** 事件回调线程池大小，默认 8；0=在 WS/Webhook 收线程上同步执行（handler 慢会阻塞收包，不建议） */
         private int poolSize = 8;
+        /** 排队上限，默认 2000；队列满时丢弃并打 WARN，避免无界队列把内存吃穿 */
+        private int queueCapacity = 2000;
 
         public int getPoolSize() {
             return poolSize;
@@ -343,6 +473,75 @@ public class XuanjiProperties {
 
         public void setPoolSize(int poolSize) {
             this.poolSize = poolSize;
+        }
+
+        public int getQueueCapacity() {
+            return queueCapacity;
+        }
+
+        public void setQueueCapacity(int queueCapacity) {
+            this.queueCapacity = queueCapacity;
+        }
+    }
+
+    /**
+     * 接口调用重试。
+     * <p>
+     * 默认不重试 POST（发消息非幂等），只在调用方确认幂等时打开 {@code retry-post}。
+     */
+    public static class Retry {
+        /** 额外重试次数，默认 2；0=不重试 */
+        private int maxRetries = 2;
+        /** 首次退避，默认 200ms（指数增长，上限 5s，带 20% 抖动） */
+        private Duration baseDelay = Duration.ofMillis(200);
+        /** 是否允许对 POST 重试，默认 false */
+        private boolean retryPost = false;
+
+        public int getMaxRetries() {
+            return maxRetries;
+        }
+
+        public void setMaxRetries(int maxRetries) {
+            this.maxRetries = maxRetries;
+        }
+
+        public Duration getBaseDelay() {
+            return baseDelay;
+        }
+
+        public void setBaseDelay(Duration baseDelay) {
+            this.baseDelay = baseDelay;
+        }
+
+        public boolean isRetryPost() {
+            return retryPost;
+        }
+
+        public void setRetryPost(boolean retryPost) {
+            this.retryPost = retryPost;
+        }
+    }
+
+    /** 日志开关。 */
+    public static class Log {        /** 是否输出成功日志，默认 true；量大可关，只留失败与异常 */
+        private boolean success = true;
+        /** 慢处理阈值（毫秒），默认 1000；带耗时的日志超过该值追加 SLOW 告警；0=关闭 */
+        private long slowHandlerMs = 1000;
+
+        public boolean isSuccess() {
+            return success;
+        }
+
+        public void setSuccess(boolean success) {
+            this.success = success;
+        }
+
+        public long getSlowHandlerMs() {
+            return slowHandlerMs;
+        }
+
+        public void setSlowHandlerMs(long slowHandlerMs) {
+            this.slowHandlerMs = slowHandlerMs;
         }
     }
 

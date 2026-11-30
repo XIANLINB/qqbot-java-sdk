@@ -73,4 +73,98 @@ public final class Intents {
     public static long groupC2cAndInteraction() {
         return of(GROUP_AND_C2C_EVENT, GROUP_MEMBER_EVENT, INTERACTION);
     }
+
+    /**
+     * 全部已知事件位（「订阅全部」的取值），对齐官方 intents 表：
+     * GUILDS / GUILD_MEMBERS / GUILD_MESSAGES / GUILD_MESSAGE_REACTIONS / DIRECT_MESSAGE /
+     * GROUP_MEMBER_EVENT / GROUP_AND_C2C_EVENT / INTERACTION / MESSAGE_AUDIT / FORUMS_EVENT /
+     * AUDIO_ACTION / PUBLIC_GUILD_MESSAGES。
+     * <p>
+     * <b>注意</b>：官方只对 GUILDS、GUILD_MEMBERS、PUBLIC_GUILD_MESSAGES 默认开放权限，
+     * 其余（尤其 GUILD_MESSAGES 私域消息、FORUMS_EVENT 论坛事件）需要先申请；
+     * 若在 Identify 里带了无权限的位，网关会直接断开连接。
+     * 遇到这种情况请改用显式的 {@code events} / {@code intents} 列表。
+     *
+     * @return intents
+     */
+    public static long allSupported() {
+        return of(GUILDS, GUILD_MEMBERS, GUILD_MESSAGES, GUILD_MESSAGE_REACTIONS, DIRECT_MESSAGE,
+                GROUP_MEMBER_EVENT, GROUP_AND_C2C_EVENT, INTERACTION, MESSAGE_AUDIT,
+                FORUMS_EVENT, AUDIO_ACTION, PUBLIC_GUILD_MESSAGES);
+    }
+
+    /**
+     * intent 名称 → 位（大小写不敏感，容忍下划线/连字符/空格差异）。
+     *
+     * @param name 名称，如 GROUP_AND_C2C_EVENT、group-and-c2c-event
+     * @return 位；未知返回 0
+     */
+    public static long byName(String name) {
+        if (name == null || name.isBlank()) {
+            return 0;
+        }
+        String key = name.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return switch (key) {
+            case "GUILDS" -> GUILDS;
+            case "GUILD_MEMBERS" -> GUILD_MEMBERS;
+            case "GUILD_MESSAGES" -> GUILD_MESSAGES;
+            case "GUILD_MESSAGE_REACTIONS" -> GUILD_MESSAGE_REACTIONS;
+            case "DIRECT_MESSAGE" -> DIRECT_MESSAGE;
+            case "GROUP_AND_C2C_EVENT", "GROUP_AND_C2C" -> GROUP_AND_C2C_EVENT;
+            case "GROUP_MEMBER_EVENT", "GROUP_MEMBER" -> GROUP_MEMBER_EVENT;
+            case "INTERACTION" -> INTERACTION;
+            case "MESSAGE_AUDIT" -> MESSAGE_AUDIT;
+            case "FORUMS_EVENT" -> FORUMS_EVENT;
+            case "AUDIO_ACTION" -> AUDIO_ACTION;
+            case "PUBLIC_GUILD_MESSAGES" -> PUBLIC_GUILD_MESSAGES;
+            default -> 0;
+        };
+    }
+
+    /**
+     * 位 → 名称列表（便于控制台展示）。
+     *
+     * @param bits intent 位
+     * @return 名称列表
+     */
+    public static java.util.List<String> names(long bits) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if ((bits & GUILDS) != 0) {
+            out.add("GUILDS");
+        }
+        if ((bits & GUILD_MEMBERS) != 0) {
+            out.add("GUILD_MEMBERS");
+        }
+        if ((bits & GUILD_MESSAGES) != 0) {
+            out.add("GUILD_MESSAGES");
+        }
+        if ((bits & GUILD_MESSAGE_REACTIONS) != 0) {
+            out.add("GUILD_MESSAGE_REACTIONS");
+        }
+        if ((bits & DIRECT_MESSAGE) != 0) {
+            out.add("DIRECT_MESSAGE");
+        }
+        if ((bits & GROUP_AND_C2C_EVENT) != 0) {
+            out.add("GROUP_AND_C2C_EVENT");
+        }
+        if ((bits & GROUP_MEMBER_EVENT) != 0) {
+            out.add("GROUP_MEMBER_EVENT");
+        }
+        if ((bits & INTERACTION) != 0) {
+            out.add("INTERACTION");
+        }
+        if ((bits & MESSAGE_AUDIT) != 0) {
+            out.add("MESSAGE_AUDIT");
+        }
+        if ((bits & FORUMS_EVENT) != 0) {
+            out.add("FORUMS_EVENT");
+        }
+        if ((bits & AUDIO_ACTION) != 0) {
+            out.add("AUDIO_ACTION");
+        }
+        if ((bits & PUBLIC_GUILD_MESSAGES) != 0) {
+            out.add("PUBLIC_GUILD_MESSAGES");
+        }
+        return out;
+    }
 }

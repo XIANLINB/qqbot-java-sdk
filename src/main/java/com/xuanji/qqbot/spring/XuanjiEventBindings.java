@@ -17,6 +17,9 @@ import com.xuanji.qqbot.event.GroupMessageCreate;
 import com.xuanji.qqbot.event.GroupMsgReceive;
 import com.xuanji.qqbot.event.GroupMsgReject;
 import com.xuanji.qqbot.event.InteractionCreate;
+import com.xuanji.qqbot.event.ChannelMessageEvent;
+import com.xuanji.qqbot.event.ChannelRawEvent;
+import com.xuanji.qqbot.event.ForumEvent;
 import com.xuanji.qqbot.event.SubscribeMessageStatus;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 
@@ -63,7 +66,20 @@ final class XuanjiEventBindings {
                     GroupJoinRequest.class, e -> null),
             // 互动
             new Binding(InteractionCreateEvent.class, EventType.INTERACTION_CREATE,
-                    InteractionCreate.class, e -> null)
+                    InteractionCreate.class, e -> null),
+            // 频道域（三个类型共用 ChannelMessageEvent，注册时按事件名再筛一次）
+            new Binding(ChannelAtMessageCreateEvent.class, EventType.AT_MESSAGE_CREATE,
+                    ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
+            new Binding(ChannelMessageCreateEvent.class, EventType.MESSAGE_CREATE,
+                    ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
+            new Binding(ChannelDirectMessageCreateEvent.class, EventType.DIRECT_MESSAGE_CREATE,
+                    ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
+            // 论坛：8 种类型共用一个模型，eventName 为 null 表示不按类型过滤
+            new Binding(ForumEventReceived.class, null,
+                    ForumEvent.class, e -> ((ForumEvent) e).content()),
+            // 其余频道事件（生命周期/成员/表态/音频/审核）：同样共用一个通用模型
+            new Binding(ChannelEventReceived.class, null,
+                    ChannelRawEvent.class, e -> null)
     );
 
     private XuanjiEventBindings() {

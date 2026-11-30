@@ -239,11 +239,47 @@ public final class MenuPanelApi {
 
     /**
      * 生成分享链接响应。
+     * <p>
+     * 实测平台返回的是<b>两层</b>结构：{@code {"retcode":0,"msg":"success","data":{"url":"..."}}}，
+     * 和文档里顶层的 {@code url_link} 不一致，所以两种都兼容；{@link #url()} 统一取结果。
+     *
+     * @param urlLink 文档口径的顶层 url_link
+     * @param retcode 平台返回码（0 表示成功），非两层结构时为 null
+     * @param msg     平台返回说明
+     * @param data    两层结构里的数据体
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record ShareUrlLink(
-            @JsonProperty("url_link") String urlLink
+            @JsonProperty("url_link") String urlLink,
+            @JsonProperty("retcode") Integer retcode,
+            @JsonProperty("msg") String msg,
+            @JsonProperty("data") Data data
     ) {
+        /**
+         * 两层结构里的数据体。
+         *
+         * @param url 分享链接
+         */
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        public record Data(@JsonProperty("url") String url) {
+        }
+
+        /**
+         * 取分享链接，兼容两种返回结构。
+         *
+         * @return 分享链接，取不到时为 null
+         */
+        public String url() {
+            if (urlLink != null && !urlLink.isBlank()) {
+                return urlLink;
+            }
+            return data == null ? null : data.url();
+        }
+
+        @Override
+        public String toString() {
+            return "ShareUrlLink[url=" + url() + ", retcode=" + retcode + ", msg=" + msg + "]";
+        }
     }
 
     /**

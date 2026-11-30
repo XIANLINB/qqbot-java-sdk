@@ -24,7 +24,9 @@ import java.util.Objects;
  *   <li>DELETE .../messages/{message_id}</li>
  *   <li>POST .../files （URL 上传；本地/分片见 {@link MediaApi}）</li>
  * </ul>
- * 被动回复请携带事件中的 msg_id；单聊被动有效约 60 分钟/4 次，群聊约 5 分钟/5 次。
+ * 被动回复请携带事件中的 msg_id：单聊有效 60 分钟 / 4 次；
+ * 群聊有效 60 分钟 / 5 次，机器人开发者为该群群主或管理员时 50 次
+ * （群消息的 msg_id 也可用于单聊接口，私聊回复该消息发送者，次数与群内回复共用）。
  */
 public final class MessageApi {
     private final ApiCall api;

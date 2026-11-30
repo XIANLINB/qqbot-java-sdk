@@ -27,14 +27,14 @@ class EventDeduplicatorTest {
     @Test
     void usesEnvelopeIdWhenNoMessageId() {
         EventDeduplicator d = new EventDeduplicator();
-        Event join = new GroupAddRobot("G1", null, "OP", 0L, "ENV-JOIN");
+        Event join = new GroupAddRobot("G1", null, null, "OP", 0L, "ENV-JOIN");
         assertFalse(d.isDuplicate(join));
-        assertTrue(d.isDuplicate(new GroupAddRobot("G1", null, "OP", 0L, "ENV-JOIN")));
+        assertTrue(d.isDuplicate(new GroupAddRobot("G1", null, null, "OP", 0L, "ENV-JOIN")));
     }
 
     private static Event sample(String msgId, String envelopeId) {
         return new GroupMessageCreate(
-                msgId, null, "你好", "g", "g", "t", 0,
+                msgId, null, "你好", "g", "g", null, "t", 0,
                 null, null, null, null, null, envelopeId
         );
     }

@@ -2,6 +2,8 @@ package com.xuanji.qqbot.ws;
 
 import com.xuanji.qqbot.api.GatewayApi;
 import com.xuanji.qqbot.event.Events;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,6 +46,15 @@ public final class GatewaySupervisor implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final AtomicInteger attempt = new AtomicInteger(0);
+    /** 是否已发起过建连（区分 NOT_STARTED 与 CONNECTING） */
+    private volatile boolean started;
+    /** 是否成功连上过（区分「首连重试」CONNECTING 与「断线重连」RECONNECTING） */
+    private volatile boolean everConnected;
+    /** 最后一次断开原因与 close code（供 ConnectionInfo 展示） */
+    private volatile WsCloseReason lastCloseReason;
+    private volatile int lastCloseCode = -1;
+    /** 是否由本地 close() 主动关闭 */
+    private volatile boolean closedLocally;
     private final AtomicReference<GatewayConnection.SessionState> session =
             new AtomicReference<>(new GatewayConnection.SessionState(null, -1));
     private final AtomicReference<GatewayConnection> current = new AtomicReference<>();
@@ -142,7 +153,9 @@ public final class GatewaySupervisor implements AutoCloseable {
             case 4011 -> "guild 过多需分片";
             case 4012 -> "无效的 version";
             case 4013 -> "无效的 intent";
-            case 4014 -> "intent 无权限";
+            case 4014 -> "intent 无权限（官方默认只开放 GUILDS / GUILD_MEMBERS / PUBLIC_GUILD_MESSAGES；"
+                    + "其余如 GUILD_MESSAGES、FORUMS_EVENT 需先在开放平台申请。"
+                    + "请把 xuanji.bots[].subscribe-all 改成 false，用 intents 只列出已获授权的位）";
             case 4914 -> "机器人已下架（仅沙箱可用）";
             case 4915 -> "机器人已封禁";
             default -> "";
@@ -181,9 +194,15 @@ public final class GatewaySupervisor implements AutoCloseable {
             GatewayConnection.Ready r = conn.awaitReady()
                     .orTimeout(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
             session.set(new GatewayConnection.SessionState(r.sessionId(), r.seq()));
+            int retried = attempt.get();
             attempt.set(0);
-            log.info("[{}] 网关就绪 session={} seq={} fresh={}",
-                    botTagBase, r.sessionId(), r.seq(), r.fresh());
+            everConnected = true;
+            SdkLog.of(log, LogDomain.WS, botTagBase)
+                    .field("会话", r.sessionId())
+                    .field("seq", r.seq())
+                    .field("会话类型", r.fresh() ? "新建" : "续传")
+                    .field("重连次数", retried == 0 ? null : retried)
+                    .success(retried == 0 ? "网关就绪" : "网关恢复");
             if (connectListener != null) {
                 connectListener.onConnected(r.sessionId());
             }
@@ -200,6 +219,7 @@ public final class GatewaySupervisor implements AutoCloseable {
     }
 
     private GatewayConnection connectOnce() {
+        started = true;
         String url = GatewayConnection.resolveUrl(gatewayApi);
         GatewayConnection.SessionState restore = session.get();
         boolean canResume = restore != null && restore.sessionId() != null;
@@ -217,14 +237,19 @@ public final class GatewaySupervisor implements AutoCloseable {
         if (closed.get()) {
             return;
         }
+        lastCloseReason = d.reason();
+        lastCloseCode = d.closeCode();
         if (connectListener != null) {
             connectListener.onDisconnected(d.reason(), d.closeCode());
         }
         Action action = decide(d.closeCode());
         if (action == Action.STOP) {
             stopped.set(true);
-            log.error("[{}] 连接被网关拒绝（close={} {}），停止重连，请检查机器人状态与配置",
-                    botTagBase, d.closeCode(), describe(d.closeCode()));
+            SdkLog.of(log, LogDomain.WS, botTagBase)
+                    .field("close", d.closeCode())
+                    .field("原因", describe(d.closeCode()))
+                    .errCode(null, null, "机器人可能已被下架/封禁或鉴权失效，已停止重连，请检查机器人状态与配置")
+                    .error("网关连接");
             return;
         }
         if (action == Action.IDENTIFY) {
@@ -251,7 +276,10 @@ public final class GatewaySupervisor implements AutoCloseable {
             connectListener.onReconnecting(n);
         }
         long delayMs = backoffMs(n);
-        log.info("[{}] 将在 {}ms 后重连（第 {} 次）", botTagBase, delayMs, n);
+        SdkLog.of(log, LogDomain.WS, botTagBase)
+                .field("第几次", n)
+                .field("等待", delayMs + "ms")
+                .warn("安排重连");
         pendingReconnect = reconnectScheduler.schedule(
                 () -> reconnectWorker.submit(this::reconnectNow),
                 delayMs, TimeUnit.MILLISECONDS);
@@ -302,25 +330,67 @@ public final class GatewaySupervisor implements AutoCloseable {
     }
 
     /**
-     * @return 当前连接状态
+     * @return 当前状态（CLOSED 的具体原因见 {@link #info()}）
      */
     public ConnectState state() {
         if (closed.get() || stopped.get()) {
             return ConnectState.CLOSED;
         }
+        if (!started) {
+            return ConnectState.NOT_STARTED;
+        }
         GatewayConnection c = current.get();
-        if (c == null || c.isClosed()) {
-            return ConnectState.RECONNECTING;
+        boolean alive = c != null && !c.isClosed();
+        if (alive) {
+            CompletableFuture<GatewayConnection.Ready> r = c.awaitReady();
+            if (r.isDone() && !r.isCompletedExceptionally()) {
+                return ConnectState.CONNECTED;
+            }
+            return ConnectState.CONNECTING;
         }
-        CompletableFuture<GatewayConnection.Ready> r = c.awaitReady();
-        if (r.isDone() && !r.isCompletedExceptionally()) {
-            return ConnectState.CONNECTED;
+        // 没连上：首连失败叫 CONNECTING，连过之后再断叫 RECONNECTING
+        return everConnected ? ConnectState.RECONNECTING : ConnectState.CONNECTING;
+    }
+
+    /**
+     * 连接快照：状态 + 原因 + 重连信息。
+     *
+     * @return 快照
+     */
+    public ConnectionInfo info() {
+        ConnectState st = state();
+        GatewayConnection.SessionState ss = session.get();
+        String sessionId = ss == null ? null : ss.sessionId();
+        Long retryIn = null;
+        ScheduledFuture<?> pending = pendingReconnect;
+        if (pending != null && !pending.isDone() && !pending.isCancelled()) {
+            try {
+                retryIn = Math.max(pending.getDelay(TimeUnit.MILLISECONDS), 0L);
+            } catch (RuntimeException ignored) {
+                // 取不到就算了
+            }
         }
-        return ConnectState.CONNECTING;
+        return new ConnectionInfo(st, AccessMode.WEBSOCKET, sessionId, lastCloseReason, lastCloseCode,
+                attempt.get(), retryIn, describeState(st));
+    }
+
+    private String describeState(ConnectState st) {
+        String close = lastCloseCode > 0 ? "（close=" + lastCloseCode + " " + describe(lastCloseCode) + "）" : "";
+        return switch (st) {
+            case NOT_STARTED -> "尚未发起连接";
+            case CONNECTING -> everConnected ? "正在重新建连" : "正在建立连接" + close;
+            case CONNECTED -> "已连接，事件正常接收";
+            case RECONNECTING -> "连接已断开，正在退避重连" + close;
+            case WEBHOOK -> "Webhook 接入：由平台回调推送事件，无长连接";
+            case CLOSED -> closedLocally
+                    ? "已由本地主动关闭，不再重连"
+                    : "已停止且不会重连：被网关拒绝" + close + "，请检查机器人状态（下架/封禁/鉴权）";
+        };
     }
 
     @Override
     public void close() {
+        closedLocally = true;
         if (!closed.compareAndSet(false, true)) {
             return;
         }

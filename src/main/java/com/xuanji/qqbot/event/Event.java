@@ -52,4 +52,33 @@ public interface Event {
     default String memberOpenid() {
         return null;
     }
+
+    /**
+     * 频道子频道 ID（频道域事件才有；群聊/单聊返回 null）。
+     *
+     * @return channel_id
+     */
+    default String channelId() {
+        return null;
+    }
+
+    /**
+     * 频道 ID（频道域事件才有；群聊/单聊返回 null）。
+     * <p>
+     * 频道私信场景这里是私信会话的 guild_id，回复要走 {@code POST /dms/{guild_id}/messages}。
+     *
+     * @return guild_id
+     */
+    default String guildId() {
+        return null;
+    }
+
+    /**
+     * 触发者 id（频道域是数字 user_id；群聊/单聊是 openid）。用来判断事件是否机器人自己触发。
+     *
+     * @return 触发者 id，取不到为 null
+     */
+    default String authorId() {
+        return null;
+    }
 }

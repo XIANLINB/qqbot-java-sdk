@@ -3,7 +3,11 @@ package com.xuanji.qqbot.http;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.xuanji.qqbot.exception.ApiException;
+import com.xuanji.qqbot.exception.AuthException;
+import com.xuanji.qqbot.exception.ErrorCodes;
 import com.xuanji.qqbot.exception.RateLimitException;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import com.xuanji.qqbot.json.Json;
 import com.xuanji.qqbot.model.message.ArkMsg;
 import com.xuanji.qqbot.model.message.ImageTextCard;
@@ -40,6 +44,8 @@ public final class ApiCall {
     private final Supplier<String> botTagSupplier;
     /** 是否打印原始报文 */
     private final Supplier<Boolean> rawPayloadSupplier;
+    /** 重试策略（默认不重试 POST） */
+    private volatile RetryPolicy retryPolicy = RetryPolicy.defaults();
 
     /**
      * @param transport     HTTP 传输
@@ -134,12 +140,103 @@ public final class ApiCall {
      * @return 业务数据
      */
     public <T> T exchange(String method, String path, Object body, Class<T> type) {
+        String action = actionZh(method, path);
+        int attempts = 1 + Math.max(0, retryPolicy.maxRetries());
+        RuntimeException last = null;
+        for (int i = 1; i <= attempts; i++) {
+            SdkLog.Entry entry = SdkLog.of(log, LogDomain.OUT, botTag())
+                    .field("目标", targetOf(path))
+                    .field("内容", bodyDesc(body))
+                    .field("尝试", i > 1 ? i + "/" + attempts : null);
+            logRequest(method, path, action, body);
+            long start = System.nanoTime();
+            try {
+                Transport.RawResponse raw = exchangeRaw(method, path, body);
+                T result = decode(raw, type, method + " " + path);
+                entry.http(raw.status()).cost(elapsedMs(start));
+                appendResult(entry, result);
+                entry.success(action);
+                return result;
+            } catch (ApiException e) {
+                entry.http(e.httpStatus()).cost(elapsedMs(start))
+                        .field("trace_id", e.traceId())
+                        .errCode(e.errCode() == 0 ? null : e.errCode(), e.detail(), e.hint());
+                if (i < attempts && retryPolicy.retryable(method, e)) {
+                    last = e;
+                    entry.warn(action + " 准备重试", "第 " + i + " 次失败，将退避后重试");
+                    sleepBackoff(i);
+                    continue;
+                }
+                if (e instanceof AuthException) {
+                    entry.exception(e).error(action);
+                } else {
+                    entry.failed(action);
+                }
+                throw e;
+            } catch (RuntimeException e) {
+                entry.cost(elapsedMs(start)).exception(e);
+                if (i < attempts && retryPolicy.retryable(method, e)) {
+                    last = e;
+                    entry.warn(action + " 准备重试", "第 " + i + " 次失败，将退避后重试");
+                    sleepBackoff(i);
+                    continue;
+                }
+                entry.error(action);
+                throw e;
+            }
+        }
+        throw last == null ? new IllegalStateException("重试循环异常结束") : last;
+    }
+
+    /**
+     * @return 当前重试策略
+     */
+    public RetryPolicy retryPolicy() {
+        return retryPolicy;
+    }
+
+    /**
+     * 设置重试策略（null 表示沿用默认）。
+     *
+     * @param policy 策略
+     */
+    public void setRetryPolicy(RetryPolicy policy) {
+        if (policy != null) {
+            this.retryPolicy = policy;
+        }
+    }
+
+    private void sleepBackoff(int attempt) {
+        long ms = retryPolicy.delayMs(attempt);
         try {
-            Transport.RawResponse raw = exchangeRaw(method, path, body);
-            return decode(raw, type, method + " " + path);
-        } catch (RuntimeException e) {
-            log.warn("[{}][OUT][{}] 调用失败: {}", botTag(), actionZh(method, path), e.getMessage());
-            throw e;
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new com.xuanji.qqbot.exception.TransportException("重试等待被中断");
+        }
+    }
+
+    private static long elapsedMs(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
+    }
+
+    /**
+     * 把响应里的关键标识补进日志（msg_id / file_info / image_id 等）。
+     */
+    private static void appendResult(SdkLog.Entry entry, Object result) {
+        if (result instanceof com.xuanji.qqbot.model.message.MessageIdResult r) {
+            entry.field("msg_id", r.id()).field("ref_idx", r.refIdx());
+        } else if (result instanceof com.xuanji.qqbot.model.message.StreamMessageResult r) {
+            entry.field("stream_id", r.id());
+        } else if (result instanceof com.xuanji.qqbot.model.media.FileInfo f) {
+            entry.field("file_info", f.fileInfo()).field("ttl", f.ttl());
+        } else if (result instanceof com.xuanji.qqbot.model.media.MediaUploadResult m) {
+            entry.field("image_id", m.imageId()).field("media", m.url());
+        } else if (result instanceof com.xuanji.qqbot.model.media.MediaPrepareResult p) {
+            entry.field("upload_id", p.uploadId()).field("expires_in", p.expiresIn());
+        } else if (result instanceof com.xuanji.qqbot.model.media.MediaImagePage page) {
+            entry.field("total", page.total())
+                    .field("本页", page.images() == null ? 0 : page.images().size());
         }
     }
 
@@ -164,7 +261,10 @@ public final class ApiCall {
             headers.put("Content-Type", "application/json; charset=utf-8");
             payload = new byte[0];
         }
-        logOut(method, path, body);
+        if (rawPayload() && payload != null && payload.length > 0) {
+            log.info("[RAW][OUT][{}][{}][请求] {}", botTag(), actionZh(method, path),
+                    SdkLog.rawJson(new String(payload, java.nio.charset.StandardCharsets.UTF_8)));
+        }
         return transport.exchange(new Transport.RawRequest(method, uri, headers, payload));
     }
 
@@ -173,10 +273,15 @@ public final class ApiCall {
      * <p>
      * 格式：[标识][OUT][动作中文名][来源=..][群ID/用户ID=..][类型][内容=..]
      */
-    private void logOut(String method, String path, Object body) {
+    private void logRequest(String method, String path, String action, Object body) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
         try {
             String desc = bodyDesc(body);
-            log.info("[{}][OUT][{}]{}{}", botTag(), actionZh(method, path), openidKv(path),
+            String target = targetOf(path);
+            log.debug("[{}][OUT] {} 请求{}{}", botTag(), action,
+                    target.isEmpty() ? "" : "[" + target + "]",
                     desc.isEmpty() ? "" : " " + desc);
         } catch (RuntimeException e) {
             log.debug("[OUT] 日志构造失败", e);
@@ -227,7 +332,11 @@ public final class ApiCall {
         }
         if (body instanceof Map<?, ?> map) {
             Object ft = map.get("file_type");
-            int code = ft instanceof Number n ? n.intValue() : 0;
+            if (!(ft instanceof Number n)) {
+                // 非富媒体请求体（禁言/权限/日程等都走 Map），不打内容段，避免误标成「富媒体」
+                return "";
+            }
+            int code = n.intValue();
             StringBuilder sb = new StringBuilder('[' + switch (code) {
                 case 1 -> "图片";
                 case 2 -> "视频";
@@ -269,19 +378,19 @@ public final class ApiCall {
         if (content == null || content.isBlank()) {
             return "";
         }
-        String prev = content.length() > 50 ? content.substring(0, 50) + "…" : content;
+        String prev = content.length() > 50 ? content.substring(0, 50) + "..." : content;
         return "[内容=" + prev.replace("\n", "\\n").replace("\r", "") + "]";
     }
 
     /**
-     * 从路径提取群/用户 openid，返回如 [群ID=xxx]；无则空串。
+     * 从路径提取群/用户 openid，返回如 {@code 群=xxx}；无则空串。
      */
-    private static String openidKv(String path) {
+    private static String targetOf(String path) {
         String[] seg = path.split("/");
         if (seg.length >= 4 && (seg[2].equals("groups") || seg[2].equals("users"))) {
             String t = seg[3];
             if (!t.equals("join_approval_strategy") && !t.equals("@me")) {
-                return "[" + (seg[2].equals("groups") ? "群ID=" : "用户ID=") + t + "]";
+                return (seg[2].equals("groups") ? "群=" : "用户=") + t;
             }
         }
         return "";
@@ -323,13 +432,26 @@ public final class ApiCall {
                     default -> "群黑名单操作";
                 };
                 case "batch_remove_members" -> "批量移出群成员";
-                case "info" -> "查询群信息";
+                case "info" -> "查询" + (group ? "群" : "用户") + "信息";
                 case "bot_state" -> "查询机器人群状态";
                 case "restrict_chat_setting" -> "GET".equals(m) ? "查询禁言设置" : scope + "禁言";
                 case "join_request_list" -> "查询入群申请";
                 case "approval_join_request" -> "入群审批";
                 default -> scope + "接口 " + m + " " + resource;
             };
+        }
+        if (p.startsWith("/v2/media-images")) {
+            if (p.endsWith("/prepare")) {
+                return "申请素材上传";
+            }
+            if (p.endsWith("/complete")) {
+                return "完成素材上传";
+            }
+            return "DELETE".equals(m) ? "删除素材图片" : "查询素材图片";
+        }
+        if (p.startsWith("/guilds/") || p.startsWith("/channels/") || p.startsWith("/dms/")
+                || p.startsWith("/users/@me/dms") || p.startsWith("/users/@me/guilds")) {
+            return channelAction(m, p);
         }
         if (p.startsWith("/interactions/")) {
             return "互动回应";
@@ -358,6 +480,98 @@ public final class ApiCall {
             };
         }
         return m + " " + p;
+    }
+
+    /**
+     * 频道域路径 → 动作中文名（日志用）。
+     */
+    private static String channelAction(String method, String path) {
+        String[] seg = path.split("/");
+        String last = seg[seg.length - 1];
+        if (p_has(path, "/threads")) {
+            return switch (method) {
+                case "PUT" -> last.equals("threads") ? "发布论坛帖子" : "修改论坛帖子";
+                case "DELETE" -> "删除论坛帖子";
+                default -> "查询论坛帖子";
+            };
+        }
+        if (p_has(path, "/pins")) {
+            return switch (method) {
+                case "PUT" -> "添加精华消息";
+                case "DELETE" -> "移除精华消息";
+                default -> "查询精华消息";
+            };
+        }
+        if (p_has(path, "/reactions")) {
+            return "PUT".equals(method) ? "添加表态" : "DELETE".equals(method) ? "删除表态" : "查询表态用户";
+        }
+        if (p_has(path, "/announces")) {
+            return "POST".equals(method) ? "创建公告" : "DELETE".equals(method) ? "删除公告" : "公告";
+        }
+        if (p_has(path, "/schedules")) {
+            return switch (method) {
+                case "POST" -> "创建日程";
+                case "PATCH" -> "修改日程";
+                case "DELETE" -> "删除日程";
+                default -> "查询日程";
+            };
+        }
+        if (p_has(path, "/audio")) {
+            return "PUT".equals(method) ? "机器人上麦" : "机器人下麦";
+        }
+        if (p_has(path, "/mute")) {
+            return "PATCH".equals(method) ? "频道禁言" : "禁言";
+        }
+        if (p_has(path, "/api_permission")) {
+            return "POST".equals(method) ? "申请接口权限" : "查询接口权限";
+        }
+        if (p_has(path, "/permissions")) {
+            return switch (method) {
+                case "PUT" -> "修改子频道权限";
+                case "DELETE" -> "删除子频道权限";
+                default -> "查询子频道权限";
+            };
+        }
+        if (p_has(path, "/roles")) {
+            return switch (method) {
+                case "POST" -> "创建身份组";
+                case "PATCH" -> "修改身份组";
+                case "DELETE" -> "删除身份组";
+                case "PUT" -> "添加成员身份组";
+                default -> "查询身份组";
+            };
+        }
+        if (p_has(path, "/members")) {
+            return switch (method) {
+                case "PATCH" -> "修改成员昵称";
+                case "DELETE" -> "移除频道成员";
+                default -> "查询频道成员";
+            };
+        }
+        // /dms 要在 /messages 之前判断：/dms/{id}/messages 也含 /messages，否则私信会被标成「子频道消息」
+        if (p_has(path, "/dms")) {
+            return "DELETE".equals(method) ? "删除私信" : "POST".equals(method) ? "发送私信消息" : "查询私信";
+        }
+        if (p_has(path, "/messages")) {
+            return switch (method) {
+                case "POST" -> "发送子频道消息";
+                case "DELETE" -> "撤回子频道消息";
+                default -> "查询子频道消息";
+            };
+        }
+        if (p_has(path, "/channels")) {
+            return switch (method) {
+                case "POST" -> "创建子频道";
+                case "PATCH" -> "修改子频道";
+                case "DELETE" -> "删除子频道";
+                default -> "查询子频道";
+            };
+        }
+        return method + " " + path;
+    }
+
+    private static boolean p_has(String path, String part) {
+        return path.contains(part);
     }
 
     /**
@@ -403,20 +617,27 @@ public final class ApiCall {
 
         boolean hasErr = err != null && err.errCode != null && err.errCode != 0;
         if (hasErr) {
-            int code = err.errCode;
-            String msg = err.message != null ? err.message : "";
-            String tid = err.traceId != null ? err.traceId : traceId;
-            if (status == 429 || code == 20028 || code == 40034100) {
-                throw new RateLimitException(code, msg, tid, status);
-            }
-            throw new ApiException(code, msg, tid, status);
+            // 官方：201/202 表示「异步成功但可能带 error body」，同样按 err_code 判定
+            throw ErrorCodes.toException(err.errCode, err.message != null ? err.message : "",
+                    err.traceId != null ? err.traceId : traceId, status);
         }
 
         if (status >= 400) {
+            // 无 err_code 的纯 HTTP 失败：401 归鉴权、429 归频控，其余按 HTTP 层失败
+            if (status == 401) {
+                throw new AuthException(0, "HTTP 401 认证失败: " + truncate(body), traceId, status);
+            }
+            if (status == 429) {
+                throw new RateLimitException(0, "HTTP 429 频率限制: " + truncate(body), traceId, status);
+            }
             throw new ApiException(0, "HTTP " + status + ": " + truncate(body), traceId, status);
         }
 
         if (type == Void.class || body.isBlank()) {
+            if (type != Void.class && type != Transport.RawResponse.class && body.isBlank()) {
+                SdkLog.of(log, LogDomain.OUT, botTag()).http(status)
+                        .unknown("接口响应", "响应体为空，期望 " + type.getSimpleName());
+            }
             return null;
         }
         if (type == Transport.RawResponse.class) {
@@ -427,7 +648,7 @@ public final class ApiCall {
         }
         // 成功响应原始报文（与 IN 侧同一开关）
         if (rawPayload() && !body.isBlank()) {
-            log.info("[{}][OUT][{}][原始报文] {}", botTag(), actionZhOfDesc(path), body.trim());
+            log.info("[RAW][OUT][{}][{}][响应] {}", botTag(), actionZhOfDesc(path), SdkLog.rawJson(body));
         }
         return Json.read(body, type);
     }

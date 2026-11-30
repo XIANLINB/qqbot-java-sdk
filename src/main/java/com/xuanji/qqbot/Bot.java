@@ -3,9 +3,17 @@ package com.xuanji.qqbot;
 import com.xuanji.qqbot.api.GatewayApi;
 import com.xuanji.qqbot.api.GroupAdminApi;
 import com.xuanji.qqbot.api.MediaApi;
+import com.xuanji.qqbot.api.MediaLibraryApi;
 import com.xuanji.qqbot.api.JoinApprovalStrategyApi;
 import com.xuanji.qqbot.api.MenuPanelApi;
 import com.xuanji.qqbot.api.MessageApi;
+import com.xuanji.qqbot.api.UserApi;
+import com.xuanji.qqbot.exception.ApiException;
+import com.xuanji.qqbot.exception.ErrorCodes;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
+import com.xuanji.qqbot.model.user.UserInfo;
+import com.xuanji.qqbot.throttle.ProactiveThrottle;
 import com.xuanji.qqbot.model.message.*;
 import com.xuanji.qqbot.event.Events;
 import com.xuanji.qqbot.event.Intents;
@@ -54,16 +62,35 @@ public class Bot implements AutoCloseable {
     private final TokenSource tokenSource;
     private final ApiCall apiCall;
     private final MessageApi messageApi;
+    /** 频道域 API（guild / channel） */
+    private final com.xuanji.qqbot.api.ChannelApi channelApi;
     private final MediaApi mediaApi;
     private final GroupAdminApi groupAdminApi;
     private final MenuPanelApi menuPanelApi;
     private final JoinApprovalStrategyApi joinApprovalApi;
     private final com.xuanji.qqbot.api.InteractionApi interactionApi;
     private final GatewayApi gatewayApi;
+    private final UserApi userApi;
+    private final MediaLibraryApi mediaLibraryApi;
+    private final ProactiveThrottle proactiveThrottle = new ProactiveThrottle();
     private final Events events;
+    /** 运行时事件订阅开关（本地过滤 + intents 记录） */
+    private final com.xuanji.qqbot.event.Subscriptions subscriptions;
+    /** 平台侧机器人昵称：连接后由 /users/@me 获取 */
+    private volatile String platformName;
+    /** 机器人自身 id（懒加载缓存，见 {@link #botId()}） */
+    private volatile String botId;
+    /** 惰性创建的异步门面 */
+    private volatile AsyncBot async;
+    /** 异步池大小（由 Builder 注入） */
+    private int asyncPoolSize = 8;
     private final Executor ownedExecutor;
     private final MsgSeqAllocator seqAllocator = new MsgSeqAllocator();
     private GatewaySupervisor supervisor;
+    /** 是否以 webhook 方式接入（由 Spring 层或调用方标记） */
+    private volatile boolean webhookMode;
+    /** 关闭后的最终连接快照，避免 close() 后状态丢成「未启动」 */
+    private volatile com.xuanji.qqbot.ws.ConnectionInfo finalInfo;
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor) {
         this.options = options;
@@ -71,16 +98,24 @@ public class Bot implements AutoCloseable {
         this.ownsTransport = ownsTransport;
         this.ownedExecutor = ownedExecutor;
         this.tokenSource = new TokenSource(transport, options);
-        this.events = new Events(options.eventExecutor());
+        this.subscriptions = new com.xuanji.qqbot.event.Subscriptions();
+        this.events = new Events(options.eventExecutor(), subscriptions);
         this.apiCall = new ApiCall(transport, options.baseUri(), tokenSource::accessToken,
                 events::botTag, events::logRawPayload);
-        // 富媒体上传走独立 transport：超时可单独配置（默认 60s/60s）
+        // 富媒体上传走独立 transport：超时可单独配置（默认 60s/60s）。
+        // 若调用方注入了自定义 transport（如测试替身），媒体通道复用它，保证可测性与一致性。
         MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
-        Transport mediaTransport = new Transport.JdkTransport(mediaSpec.connectTimeout(), mediaSpec.requestTimeout());
+        Transport mediaTransport = ownsTransport
+                ? new Transport.JdkTransport(mediaSpec.connectTimeout(), mediaSpec.requestTimeout())
+                : transport;
         ApiCall mediaCall = new ApiCall(mediaTransport, options.baseUri(), tokenSource::accessToken,
                 events::botTag, events::logRawPayload);
         this.messageApi = new MessageApi(apiCall);
-        this.mediaApi = new MediaApi(mediaCall, mediaSpec);
+        this.channelApi = new com.xuanji.qqbot.api.ChannelApi(apiCall);
+        this.mediaApi = new MediaApi(mediaCall, mediaSpec, events::botTag);
+        this.mediaLibraryApi = new MediaLibraryApi(mediaCall, mediaSpec.connectTimeout(),
+                mediaSpec.requestTimeout(), events::botTag);
+        this.userApi = new UserApi(apiCall);
         this.groupAdminApi = new GroupAdminApi(apiCall);
         this.menuPanelApi = new MenuPanelApi(apiCall);
         this.joinApprovalApi = new JoinApprovalStrategyApi(apiCall);
@@ -106,7 +141,8 @@ public class Bot implements AutoCloseable {
     // ==================== 动作 API ====================
     //
     // 官方发送群/单聊消息关键字段：
-    //   msg_id    被动：事件 d.id（群约 5 分钟/5 次）
+    //   msg_id    被动：事件 d.id（群 60 分钟 / 5 次；开发者为群主或管理员时 50 次；
+    //             单聊 60 分钟 / 4 次）。群消息的 msg_id 也可用于发单聊消息，私聊回复该发送者
     //   event_id  被动：事件最外层 id；与 msg_id 二选一
     //             支持：INTERACTION_CREATE / GROUP_ADD_ROBOT / GROUP_MSG_RECEIVE 等
     //   msg_seq   与 msg_id 联用，默认 1；同 msg_id+msg_seq 重复会失败
@@ -121,6 +157,19 @@ public class Bot implements AutoCloseable {
      */
     public GatewayApi.BotProfile getBotInfo() {
         return gatewayApi.me();
+    }
+
+    /**
+     * 获取用户基本信息（GET /v2/users/{user_openid}/info，10 QPS）。
+     * <p>
+     * 返回昵称、头像、union_openid 与「是否允许主动推送」。要求该用户与机器人是好友关系，
+     * 否则抛 {@link ApiException}，errCode={@link ErrorCodes#NO_FRIEND_RELATION}。
+     *
+     * @param userOpenid 用户 OpenID
+     * @return 用户信息
+     */
+    public UserInfo getUserInfo(String userOpenid) {
+        return userApi.getUserInfo(userOpenid);
     }
 
     /**
@@ -176,6 +225,15 @@ public class Bot implements AutoCloseable {
     public MessageIdResult reply(Event event, PostMessage body) {
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(body, "body");
+        if (event instanceof com.xuanji.qqbot.event.ForumEvent) {
+            throw new UnsupportedOperationException(
+                    "论坛事件无法\"回复\"：官方只提供发表帖子接口，没有评论/回复接口。"
+                            + "要发新帖用 channel().createForumThread(channelId, title, content)；type=" + event.type());
+        }
+        String channelId = event.channelId();
+        if (channelId != null && !channelId.isBlank()) {
+            return replyChannel(event, body, channelId);
+        }
         String msgId = event.messageId();
         String eventId = event.eventId();
         String groupOpenid = event.groupOpenid();
@@ -197,6 +255,41 @@ public class Bot implements AutoCloseable {
         }
         throw new IllegalArgumentException(
                 "事件无法确定回复目标：groupOpenid/userOpenid 均为空, type=" + event.type());
+    }
+
+    /**
+     * 频道域被动回复：频道消息走 {@code POST /channels/{id}/messages}，
+     * 频道私信走 {@code POST /dms/{guild_id}/messages}（平台没有 msg_seq 概念，只带 msg_id）。
+     *
+     * @param event     频道事件
+     * @param body      消息体
+     * @param channelId 子频道 id
+     * @return 发送结果
+     */
+    private MessageIdResult replyChannel(Event event, PostMessage body, String channelId) {
+        String msgId = event.messageId();
+        String guildId = event.guildId();
+        boolean direct = event.type() != null && event.type().startsWith("DIRECT_MESSAGE");
+        if (body.media() != null) {
+            // 频道消息接口没有 msg_type/media 字段，富媒体只有 image(URL) 与 form-data 的 file_image
+            throw new UnsupportedOperationException(
+                    "频道域不支持 file_info 富媒体：用 channel().sendImage(channelId, 图片URL, msgId)，"
+                            + "或用 sendMessage(channelId, Map) 自行组织 image/embed/ark 字段；type=" + event.type());
+        }
+        String text = body.content();
+        if (body.markdown() != null && body.markdown().content() != null) {
+            text = body.markdown().content();
+        }
+        if (text == null) {
+            throw new IllegalArgumentException("频道域支持文本 / Markdown / 图片(URL) / Embed，当前消息体不在此列, type="
+                    + event.type());
+        }
+        if (direct && guildId != null && !guildId.isBlank()) {
+            var sent = channelApi.sendDmMessage(guildId, text, msgId);
+            return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+        }
+        var sent = channelApi.sendText(channelId, text, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
     }
 
     /**
@@ -253,6 +346,47 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult replyCard(Event event, com.xuanji.qqbot.model.message.ImageTextCard card) {
         return reply(event, PostMessage.card(card));
+    }
+
+    /**
+     * 被动回复频道 Embed（仅频道与频道私信支持，单聊/群聊不支持 Embed）。
+     * <p>
+     * 走通道：普通子频道 {@code POST /channels/{cid}/messages}，频道私信 {@code POST /dms/{gid}/messages}，
+     * 自动带上被动回复所需的 {@code msg_id}。
+     *
+     * @param event 频道事件
+     * @param embed Embed 内容
+     * @return 发送结果
+     */
+    public MessageIdResult replyEmbed(Event event, com.xuanji.qqbot.model.channel.Embed embed) {
+        Objects.requireNonNull(event, "event");
+        Objects.requireNonNull(embed, "embed");
+        String channelId = event.channelId();
+        if (channelId == null || channelId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "replyEmbed 只支持频道域事件（单聊/群聊不支持 Embed），type=" + event.type());
+        }
+        String msgId = event.messageId();
+        String guildId = event.guildId();
+        boolean direct = event.type() != null && event.type().startsWith("DIRECT_MESSAGE");
+        if (direct && guildId != null && !guildId.isBlank()) {
+            var sent = channelApi.sendDmEmbed(guildId, embed, msgId);
+            return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+        }
+        var sent = channelApi.sendEmbed(channelId, embed, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+    }
+
+    /**
+     * 主动发频道 Embed（无 msg_id）。
+     *
+     * @param channelId 子频道 ID
+     * @param embed     Embed 内容
+     * @return 发送结果
+     */
+    public MessageIdResult sendChannelEmbed(String channelId, com.xuanji.qqbot.model.channel.Embed embed) {
+        var sent = channelApi.sendEmbed(channelId, embed, null);
+        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
     }
 
     // ---- 主动消息（无 msg_id / event_id，内容类型与被动一致）----
@@ -541,7 +675,22 @@ public class Bot implements AutoCloseable {
      * @param code 0=成功 1=失败 2=频繁 3=重复 4=无权限 5=仅管理员
      */
     public void respondInteraction(String interactionId, int code) {
-        interactionApi.respond(interactionId, code);
+        long start = System.nanoTime();
+        try {
+            interactionApi.respond(interactionId, code);
+            SdkLog.of(log, LogDomain.ACT, events.botTag())
+                    .field("interaction_id", interactionId)
+                    .field("code", code)
+                    .cost((System.nanoTime() - start) / 1_000_000L)
+                    .success("响应互动");
+        } catch (ApiException e) {
+            SdkLog.of(log, LogDomain.ACT, events.botTag())
+                    .field("interaction_id", interactionId)
+                    .errCode(e.errCode(), e.detail(), e.hint())
+                    .cost((System.nanoTime() - start) / 1_000_000L)
+                    .failed("响应互动");
+            throw e;
+        }
     }
 
     /**
@@ -727,6 +876,44 @@ public class Bot implements AutoCloseable {
         return messageApi.postC2c(userOpenid, body);
     }
 
+    // ---- 被动：群消息私聊回复（2026-11-17 新增能力）----
+    //
+    // 群消息的 msg_id 可直接用于 POST /v2/users/{user_openid}/messages，私聊回复该群消息发送者。
+    // 前提：该用户与机器人为好友；有效时间按群消息（60 分钟）；
+    // 注意：回复次数与群内回复共用同一个 msg_id 的上限（5 次，群主或管理员 50 次）。
+    // 走的是被动额度，不占主动消息配额，适合「群里不便刷屏 → 引导私聊继续」的场景。
+
+    /**
+     * 用群消息的 msg_id 私聊回复该群消息的发送者。
+     *
+     * @param userOpenid 发送者的 user_openid（须与机器人是好友）
+     * @param groupMsgId 群消息事件的 d.id
+     * @param content    文本
+     * @return 发送结果
+     */
+    public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, String content) {
+        return replyC2cToGroupSender(userOpenid, groupMsgId, PostMessage.text(content));
+    }
+
+    /**
+     * 用群消息的 msg_id 私聊回复该群消息的发送者（自定义消息体）。
+     *
+     * @param userOpenid 发送者的 user_openid（须与机器人是好友）
+     * @param groupMsgId 群消息事件的 d.id
+     * @param body       消息体（自动补 msg_id + msg_seq）
+     * @return 发送结果
+     */
+    public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, PostMessage body) {
+        if (userOpenid == null || userOpenid.isBlank()) {
+            throw new IllegalArgumentException("userOpenid 不能为空");
+        }
+        if (groupMsgId == null || groupMsgId.isBlank()) {
+            throw new IllegalArgumentException("groupMsgId 不能为空");
+        }
+        Objects.requireNonNull(body, "body");
+        return messageApi.postC2c(userOpenid, body.reply(groupMsgId, seqAllocator.next(groupMsgId)));
+    }
+
     // ---- 被动：按 event_id（系统事件回复；与 msg_id 二选一）----
     // 官方支持 event_id 的事件含：INTERACTION_CREATE、GROUP_ADD_ROBOT、GROUP_MSG_RECEIVE 等
     // event_id 取自事件信封最外层 id（Events 解析出的 eventId()）
@@ -831,22 +1018,49 @@ public class Bot implements AutoCloseable {
 
     /**
      * 撤回群消息。
+     * <p>
+     * 官方限制：发送超过 2 分钟不可撤回。消息已处于撤回状态时（err_code 40064009 已被其他成员撤回 /
+     * 40064010 已被本机器人撤回）视为成功，不抛异常，便于幂等重试。
      *
      * @param groupOpenid 群 OpenID
      * @param messageId   消息 id
      */
     public void recallGroupMsg(String groupOpenid, String messageId) {
-        messageApi.recallGroup(groupOpenid, messageId);
+        try {
+            messageApi.recallGroup(groupOpenid, messageId);
+            SdkLog.of(log, LogDomain.ACT, events.botTag())
+                    .field("群", groupOpenid)
+                    .field("msg_id", messageId)
+                    .success("撤回群消息");
+        } catch (ApiException e) {
+            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
+                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
+                return;
+            }
+            throw e;
+        }
     }
 
     /**
-     * 撤回单聊消息。
+     * 撤回单聊消息（同样对「已撤回」幂等）。
      *
      * @param userOpenid 用户 OpenID
      * @param messageId  消息 id
      */
     public void recallC2cMsg(String userOpenid, String messageId) {
-        messageApi.recallC2c(userOpenid, messageId);
+        try {
+            messageApi.recallC2c(userOpenid, messageId);
+            SdkLog.of(log, LogDomain.ACT, events.botTag())
+                    .field("用户", userOpenid)
+                    .field("msg_id", messageId)
+                    .success("撤回单聊消息");
+        } catch (ApiException e) {
+            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
+                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
+                return;
+            }
+            throw e;
+        }
     }
 
     /**
@@ -915,6 +1129,111 @@ public class Bot implements AutoCloseable {
     }
 
     /**
+     * 运行时事件订阅：查看全部事件、单选/批量订阅或取消订阅。
+     * <p>
+     * 这是<b>本地过滤层</b>，即时生效、不影响平台推送；协议级 intents 见 {@link #intents()}。
+     *
+     * @return 订阅开关
+     */
+    public com.xuanji.qqbot.event.Subscriptions subscriptions() {
+        return subscriptions;
+    }
+
+    /**
+     * 平台侧机器人昵称。
+     * <p>
+     * 只能在用 AppID/AppSecret 连通平台后拿到（GET /users/@me），启动时 {@link #refreshBotName()} 会尝试拉取。
+     *
+     * @return 昵称；尚未获取到为 null
+     */
+    public String platformName() {
+        return platformName;
+    }
+
+    /**
+     * 机器人自身 id（频道域用它比对 {@code author_id}，判断事件是不是自己发的，避免自问自答死循环）。
+     * <p>
+     * 首次调用会请求 {@code GET /users/@me} 并缓存；取不到返回 null。
+     *
+     * @return 机器人 id
+     */
+    public String botId() {
+        String cached = botId;
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            GatewayApi.BotProfile p = getBotInfo();
+            if (p != null && p.id() != null && !p.id().isBlank()) {
+                botId = p.id();
+                return botId;
+            }
+        } catch (RuntimeException e) {
+            SdkLog.of(log, LogDomain.BOOT, events.botTag())
+                    .exception(e)
+                    .warn("获取机器人 id", "拿不到自身 id，无法过滤自己发出的事件");
+        }
+        return null;
+    }
+
+    /**
+     * @param event 事件
+     * @return true 表示该事件是机器人自己触发的（如自己发的帖子/频道消息）
+     */
+    public boolean isSelfEvent(Event event) {
+        if (event == null) {
+            return false;
+        }
+        String self = botId();
+        return self != null && self.equals(event.authorId());
+    }
+
+    /**
+     * 拉取并缓存机器人昵称（失败不抛异常，只记日志）。
+     *
+     * @return 昵称；取不到返回 null
+     */
+    public String refreshBotName() {
+        try {
+            GatewayApi.BotProfile p = getBotInfo();
+            if (p != null && p.username() != null && !p.username().isBlank()) {
+                platformName = p.username();
+                SdkLog.of(log, LogDomain.BOOT, events.botTag())
+                        .field("名称", platformName)
+                        .field("appId", options.credentials().appId())
+                        .success("获取机器人昵称");
+            }
+        } catch (RuntimeException e) {
+            SdkLog.of(log, LogDomain.BOOT, events.botTag())
+                    .field("appId", options.credentials().appId())
+                    .exception(e)
+                    .warn("获取机器人昵称", "启动期拿不到昵称，不影响收消息");
+        }
+        return platformName;
+    }
+
+    /**
+     * @return 当前生效的协议级 intents（记录值）
+     */
+    public long intents() {
+        return subscriptions.intents();
+    }
+
+    /**
+     * 异步门面：把阻塞动作提交到独立线程池，返回 {@link java.util.concurrent.CompletableFuture}。
+     * <p>
+     * 适合并行编排、给单次调用设超时、或在非事件线程批量发送。同步 API 不受影响，两者共用同一连接。
+     *
+     * @return 异步门面（惰性创建，线程池随 {@link #close()} 关闭）
+     */
+    public synchronized AsyncBot async() {
+        if (async == null) {
+            async = new AsyncBot(this, asyncPoolSize);
+        }
+        return async;
+    }
+
+    /**
      * 连接官方网关（自动重连），阻塞至就绪；失败抛异常。
      *
      * @param intents 事件位，见 {@link Intents}
@@ -971,12 +1290,52 @@ public class Bot implements AutoCloseable {
     }
 
     /**
-     * @return 当前 WebSocket 连接状态；未连接（含 webhook 接入）为 NOT_CONNECTED
+     * 当前接入状态。
+     * <p>
+     * WebSocket：NOT_STARTED / CONNECTING / CONNECTED / RECONNECTING / CLOSED；
+     * Webhook：恒为 WEBHOOK（没有长连接，别当掉线处理）。
+     * 需要知道 CLOSED 的原因、close code、重连倒计时，用 {@link #connectionInfo()}。
+     *
+     * @return 接入状态
      */
     public com.xuanji.qqbot.ws.ConnectState connectState() {
-        return supervisor == null
-                ? com.xuanji.qqbot.ws.ConnectState.NOT_CONNECTED
-                : supervisor.state();
+        return connectionInfo().state();
+    }
+
+    /**
+     * 接入状态快照：状态 + 接入方式 + 最后断开原因 + 下次重连倒计时。
+     *
+     * @return 快照（永不返回 null）
+     */
+    public com.xuanji.qqbot.ws.ConnectionInfo connectionInfo() {
+        GatewaySupervisor sup = supervisor;
+        if (sup != null) {
+            return sup.info();
+        }
+        com.xuanji.qqbot.ws.ConnectionInfo last = finalInfo;
+        if (last != null) {
+            return last;
+        }
+        return webhookMode
+                ? com.xuanji.qqbot.ws.ConnectionInfo.webhook()
+                : com.xuanji.qqbot.ws.ConnectionInfo.notStarted(com.xuanji.qqbot.ws.AccessMode.WEBSOCKET);
+    }
+
+    /**
+     * 声明本机器人以 webhook 方式接入：此后 {@link #connectState()} 返回 WEBHOOK 而不是 NOT_STARTED。
+     * <p>
+     * 纯 SDK 用法下不调用也不影响收事件（webhook 由你的 Servlet 收包），
+     * 只是让状态查询能区分「webhook 正常」与「还没启动」。Spring 自动配置会自行调用。
+     */
+    public void markWebhookMode() {
+        this.webhookMode = true;
+    }
+
+    /**
+     * @return 是否标记为 webhook 接入
+     */
+    public boolean isWebhookMode() {
+        return webhookMode;
     }
 
     // ==================== 进阶：分组 API ====================
@@ -989,10 +1348,42 @@ public class Bot implements AutoCloseable {
     }
 
     /**
+     * 频道域 API：频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频。
+     * <p>
+     * 频道与群聊是两套体系：频道用 guild_id / channel_id 与数字 user_id，不做 openid 隔离。
+     *
+     * @return 频道 API
+     */
+    public com.xuanji.qqbot.api.ChannelApi channel() {
+        return channelApi;
+    }
+
+    /**
      * @return 富媒体 API
      */
     public MediaApi media() {
         return mediaApi;
+    }
+
+    /**
+     * @return 素材管理 API（平台托管图片，换取 {@code qqbot-media://} 引用）
+     */
+    public MediaLibraryApi mediaLibrary() {
+        return mediaLibraryApi;
+    }
+
+    /**
+     * @return 用户信息 API
+     */
+    public UserApi user() {
+        return userApi;
+    }
+
+    /**
+     * @return 主动消息本地限速器（默认不参与发送流程，需自行 {@code acquire}）
+     */
+    public ProactiveThrottle proactiveThrottle() {
+        return proactiveThrottle;
     }
 
     /**
@@ -1039,12 +1430,21 @@ public class Bot implements AutoCloseable {
 
     @Override
     public void close() {
+        if (async != null) {
+            try {
+                async.close();
+            } catch (Exception ignored) {
+                // 忽略
+            }
+            async = null;
+        }
         if (supervisor != null) {
             try {
                 supervisor.close();
             } catch (Exception ignored) {
                 // 忽略
             }
+            finalInfo = supervisor.info();
             supervisor = null;
         }
         if (ownsTransport) {
@@ -1061,7 +1461,9 @@ public class Bot implements AutoCloseable {
                 // 忽略
             }
         }
-        log.debug("Bot closed");
+        SdkLog.of(log, LogDomain.BOOT, events.botTag())
+                .field("状态", connectState())
+                .info("机器人已关闭");
     }
 
     /**
@@ -1075,6 +1477,7 @@ public class Bot implements AutoCloseable {
         private Executor eventExecutor;
         private MediaSpec media;
         private ConnectListener connectListener;
+        private int asyncPoolSize = 8;
 
         /**
          * @param appId AppID
@@ -1140,6 +1543,30 @@ public class Bot implements AutoCloseable {
         }
 
         /**
+         * 注册结构化日志出口（控制台日志中心 / 监控）。
+         * <p>
+         * 实现方必须非阻塞：回调可能发生在 WS 收包线程上。
+         *
+         * @param logSink 出口；null 表示不注册
+         * @return this
+         */
+        public Builder logSink(com.xuanji.qqbot.log.SdkLogSink logSink) {
+            com.xuanji.qqbot.log.SdkLog.setSink(logSink);
+            return this;
+        }
+
+        /**
+         * 异步门面线程池大小（{@link Bot#async()}）。
+         *
+         * @param size 线程数，默认 8
+         * @return this
+         */
+        public Builder asyncPoolSize(int size) {
+            this.asyncPoolSize = Math.max(1, size);
+            return this;
+        }
+
+        /**
          * @return Bot
          */
         public Bot build() {
@@ -1169,7 +1596,9 @@ public class Bot implements AutoCloseable {
                 t = new Transport.JdkTransport(opts.connectTimeout(), opts.requestTimeout());
                 own = true;
             }
-            return new Bot(opts, t, own, null);
+            Bot created = new Bot(opts, t, own, null);
+            created.asyncPoolSize = this.asyncPoolSize;
+            return created;
         }
     }
 }

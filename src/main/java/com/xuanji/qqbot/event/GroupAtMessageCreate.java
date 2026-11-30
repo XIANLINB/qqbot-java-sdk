@@ -24,6 +24,8 @@ public record GroupAtMessageCreate(
         @JsonProperty("content") String content,
         @JsonProperty("group_id") String groupId,
         @JsonProperty("group_openid") String groupOpenid,
+        /** 跨应用关联群 openid，绑定 3 方应用时才有值（2026-11-16 新增） */
+        @JsonProperty("union_group_openid") String unionGroupOpenid,
         @JsonProperty("timestamp") String timestamp,
         @JsonProperty("message_type") Integer messageType,
         @JsonProperty("message_scene") MessageScene messageScene,

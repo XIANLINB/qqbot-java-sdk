@@ -1,17 +1,17 @@
 package com.xuanji.qqbot.model.message;
 
 /**
- * 回复目标：msgId（被动消息）或 eventId（事件回复）。
+ * 被动回复目标：msgId（回复消息）或 eventId（回复事件）二选一。
+ * <p>
+ * 与 {@link Reply} 完全等价，内部统一委托给 {@link Reply} 计算，不再各写一套逻辑。
+ * 两个类同时保留只是为避免破坏既有方法签名（{@code Bot.send / sendMedia} 用的是本类），
+ * 新代码建议直接用 {@link Reply}；计划在 2.0 合并为一个。
  */
 public final class ReplyTarget {
-    private final String msgId;
-    private final String eventId;
-    private final int seq;
+    private final Reply delegate;
 
-    private ReplyTarget(String msgId, String eventId, int seq) {
-        this.msgId = msgId;
-        this.eventId = eventId;
-        this.seq = seq;
+    private ReplyTarget(Reply delegate) {
+        this.delegate = delegate;
     }
 
     /**
@@ -21,17 +21,30 @@ public final class ReplyTarget {
      * @return 回复目标
      */
     public static ReplyTarget to(String msgId) {
-        return new ReplyTarget(msgId, null, 1);
+        return new ReplyTarget(Reply.to(msgId));
     }
 
     /**
-     * 按事件信封 id 回复。
+     * 按事件 id 被动回复。
      *
      * @param eventId 事件 id
      * @return 回复目标
      */
     public static ReplyTarget event(String eventId) {
-        return new ReplyTarget(null, eventId, 1);
+        return new ReplyTarget(Reply.toEvent(eventId));
+    }
+
+    /**
+     * 从 {@link Reply} 转换。
+     *
+     * @param reply 回复目标
+     * @return 本类实例
+     */
+    public static ReplyTarget of(Reply reply) {
+        if (reply == null) {
+            throw new IllegalArgumentException("reply 不能为空");
+        }
+        return new ReplyTarget(reply);
     }
 
     /**
@@ -39,19 +52,35 @@ public final class ReplyTarget {
      * @return 新目标
      */
     public ReplyTarget seq(int seq) {
-        return new ReplyTarget(msgId, eventId, seq);
+        return new ReplyTarget(delegate.seq(seq));
     }
 
+    /**
+     * @return 被回复的消息 id，可能为 null
+     */
     public String msgId() {
-        return msgId;
+        return delegate.msgId();
     }
 
+    /**
+     * @return 被回复的事件 id，可能为 null
+     */
     public String eventId() {
-        return eventId;
+        return delegate.eventId();
     }
 
+    /**
+     * @return msg_seq
+     */
     public int seq() {
-        return seq;
+        return delegate.seq();
+    }
+
+    /**
+     * @return 等价的 {@link Reply}
+     */
+    public Reply toReply() {
+        return delegate;
     }
 
     /**
@@ -61,9 +90,6 @@ public final class ReplyTarget {
      * @return 带被动字段的消息
      */
     public PostMessage apply(PostMessage base) {
-        if (eventId != null) {
-            return base.replyByEvent(eventId);
-        }
-        return base.reply(msgId, seq);
+        return delegate.apply(base);
     }
 }

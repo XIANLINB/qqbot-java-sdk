@@ -1,13 +1,11 @@
 package com.xuanji.qqbot.spring;
 
 import com.xuanji.qqbot.event.Intents;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
 
 /**
  * WebSocket 模式：为注册表中全部 websocket 机器人建立网关连接。
@@ -15,6 +13,7 @@ import java.util.Map;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "xuanji", name = "websocket.enable", havingValue = "true", matchIfMissing = true)
 public class XuanjiWebsocketAutoConfiguration {
+    private static final Logger log = LoggerFactory.getLogger(XuanjiWebsocketAutoConfiguration.class);
 
     /**
      * 启动时连接全部 websocket 机器人。
@@ -36,34 +35,30 @@ public class XuanjiWebsocketAutoConfiguration {
      */
     public static long resolveIntents(java.util.List<String> names) {
         if (names == null || names.isEmpty()) {
-            return Intents.groupC2cAndInteraction();
+            return Intents.allSupported();
         }
-        Map<String, Long> map = new HashMap<>();
-        map.put("GUILDS", Intents.GUILDS);
-        map.put("GUILD_MEMBERS", Intents.GUILD_MEMBERS);
-        map.put("GUILD_MESSAGES", Intents.GUILD_MESSAGES);
-        map.put("GUILD_MESSAGE_REACTIONS", Intents.GUILD_MESSAGE_REACTIONS);
-        map.put("DIRECT_MESSAGE", Intents.DIRECT_MESSAGE);
-        map.put("GROUP_AND_C2C_EVENT", Intents.GROUP_AND_C2C_EVENT);
-        map.put("GROUP_AND_C2C", Intents.GROUP_AND_C2C_EVENT);
-        map.put("GROUP_MEMBER_EVENT", Intents.GROUP_MEMBER_EVENT);
-        map.put("GROUP_MEMBER", Intents.GROUP_MEMBER_EVENT);
-        map.put("INTERACTION", Intents.INTERACTION);
-        map.put("MESSAGE_AUDIT", Intents.MESSAGE_AUDIT);
-        map.put("FORUMS_EVENT", Intents.FORUMS_EVENT);
-        map.put("AUDIO_ACTION", Intents.AUDIO_ACTION);
-        map.put("PUBLIC_GUILD_MESSAGES", Intents.PUBLIC_GUILD_MESSAGES);
         long bits = 0;
+        java.util.List<String> unknown = new java.util.ArrayList<>();
         for (String name : names) {
             if (name == null || name.isBlank()) {
                 continue;
             }
-            Long bit = map.get(name.trim().toUpperCase(Locale.ROOT));
-            if (bit != null) {
+            long bit = Intents.byName(name);
+            if (bit == 0) {
+                // 也接受事件名（如 AT_MESSAGE_CREATE），按事件目录换算成所属 intent 位
+                bit = com.xuanji.qqbot.event.EventCatalog.intentOf(name.trim());
+            }
+            if (bit > 0) {
                 bits |= bit;
+            } else {
+                unknown.add(name.trim());
             }
         }
-        return bits == 0 ? Intents.groupC2cAndInteraction() : bits;
+        if (!unknown.isEmpty() && log.isWarnEnabled()) {
+            log.warn("[xuanji] 未知事件订阅名已忽略: {}（可选：{}）", unknown,
+                    String.join(", ", Intents.names(Intents.allSupported())));
+        }
+        return bits == 0 ? Intents.allSupported() : bits;
     }
 
     static String mask(String s) {

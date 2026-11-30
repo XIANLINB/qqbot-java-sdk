@@ -25,4 +25,14 @@ public record AccessToken(
         return token != null && !token.isBlank()
                 && now.isBefore(expiresAt.minusSeconds(marginSeconds));
     }
+
+    /**
+     * 距离过期还剩多少秒。
+     *
+     * @param now 当前时间
+     * @return 剩余秒数，已过期为 0
+     */
+    public long remainingSeconds(Instant now) {
+        return Math.max(0, java.time.Duration.between(now, expiresAt).toSeconds());
+    }
 }

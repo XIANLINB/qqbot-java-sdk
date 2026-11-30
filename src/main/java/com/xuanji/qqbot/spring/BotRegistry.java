@@ -15,6 +15,20 @@ import java.util.Map;
 public final class BotRegistry implements AutoCloseable {
     private final Map<String, Entry> byName = new LinkedHashMap<>();
     private final Map<String, Entry> byAppId = new LinkedHashMap<>();
+    /** 按机器人独立创建的线程池（关闭时统一回收） */
+    private final List<java.util.concurrent.ExecutorService> pools =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /**
+     * 登记一个由本注册表托管的线程池（关闭时 shutdown）。
+     *
+     * @param pool 线程池，可为 null
+     */
+    public void registerPool(java.util.concurrent.ExecutorService pool) {
+        if (pool != null) {
+            pools.add(pool);
+        }
+    }
 
     /**
      * 注册条目。
@@ -86,6 +100,14 @@ public final class BotRegistry implements AutoCloseable {
                 // 忽略
             }
         }
+        for (java.util.concurrent.ExecutorService pool : pools) {
+            try {
+                pool.shutdownNow();
+            } catch (Exception ignored) {
+                // 忽略
+            }
+        }
+        pools.clear();
         byName.clear();
     }
 
@@ -107,13 +129,39 @@ public final class BotRegistry implements AutoCloseable {
             Bot bot,
             long intents,
             String appSecret,
-            String path
+            String path,
+            String platformName
     ) {
+        /**
+         * 兼容旧构造（无平台昵称）。
+         *
+         * @param name      配置名
+         * @param appId     AppID
+         * @param mode      接入方式
+         * @param bot       Bot 实例
+         * @param intents   intents
+         * @param appSecret AppSecret
+         * @param path      回调路径
+         */
+        public Entry(String name, String appId, String mode, Bot bot, long intents,
+                     String appSecret, String path) {
+            this(name, appId, mode, bot, intents, appSecret, path, null);
+        }
+
         /**
          * @return 日志用标识：mode/appId
          */
         public String tag() {
             return mode + "/" + appId;
+        }
+
+        /**
+         * 展示名：优先平台侧机器人昵称（连上后可得），其次配置名。
+         *
+         * @return 展示名
+         */
+        public String displayName() {
+            return platformName != null && !platformName.isBlank() ? platformName : name;
         }
 
         /**

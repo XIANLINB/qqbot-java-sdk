@@ -286,7 +286,7 @@ public class MarkdownBuilder {
      * @return this
      */
     public MarkdownBuilder image(String alt, String url) {
-        sb.append("![").append(alt).append("](").append(url).append(")\n\n");
+        sb.append(MarkdownImages.image(url, alt)).append("\n\n");
         return this;
     }
 
@@ -300,8 +300,7 @@ public class MarkdownBuilder {
      * @return this
      */
     public MarkdownBuilder image(String alt, String url, int widthPx, int heightPx) {
-        sb.append("![").append(alt).append(" #").append(widthPx).append("px #")
-                .append(heightPx).append("px](").append(url).append(")\n\n");
+        sb.append(MarkdownImages.image(url, alt, widthPx, heightPx)).append("\n\n");
         return this;
     }
 
@@ -328,7 +327,28 @@ public class MarkdownBuilder {
      * @return this
      */
     public MarkdownBuilder at(String openid) {
-        sb.append("<@").append(openid).append(">");
+        sb.append(MarkdownTags.at(openid));
+        return this;
+    }
+
+    /**
+     * @ 用户（新协议 {@code <qqbot-at-user id=""/>}）。
+     *
+     * @param openid 被 @ 用户 openid
+     * @return this
+     */
+    public MarkdownBuilder atUser(String openid) {
+        sb.append(MarkdownTags.atUser(openid));
+        return this;
+    }
+
+    /**
+     * @ 全部成员（{@code <qqbot-at-everyone/>}）：需机器人为群管理员，每群每天 1 次。
+     *
+     * @return this
+     */
+    public MarkdownBuilder atEveryone() {
+        sb.append(MarkdownTags.atEveryone());
         return this;
     }
 

@@ -1,0 +1,33 @@
+qqbot-java-sdk
+Copyright (c) 2026 XIANLINB
+
+This product is licensed under the MIT License. The full license text is in the
+LICENSE file at the repository root.
+
+Third-party components
+----------------------
+This project depends on the following third-party libraries. They are not
+bundled or shaded into this project's artifacts; consumers resolve them
+transitively through Maven.
+
+  * Jackson (jackson-databind, jackson-datatype-jdk8)
+    FastXML / Jackson authors — Apache License 2.0
+    https://github.com/FasterXML/jackson
+
+  * SLF4J API
+    QOS.ch — MIT License
+    https://www.slf4j.org/
+
+  * Bouncy Castle (bcprov-jdk18on) — used only for Ed25519 webhook signature
+    verification. The Legion of the Bouncy Castle — MIT-style license
+    https://www.bouncycastle.org/licence.html
+
+  * Spring Boot / Spring Framework (optional, only when running inside Spring)
+    VMware / Pivotal — Apache License 2.0
+    https://spring.io/
+
+Trademarks
+----------
+"QQ" and "QQ 机器人" are trademarks of Tencent. This project is an independent,
+unofficial client library for the publicly documented QQ Bot OpenAPI (api-v2).
+It is not endorsed by, affiliated with, or sponsored by Tencent.

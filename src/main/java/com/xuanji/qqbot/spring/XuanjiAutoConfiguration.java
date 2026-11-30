@@ -1,6 +1,8 @@
 package com.xuanji.qqbot.spring;
 
 import com.xuanji.qqbot.Bot;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -44,6 +46,9 @@ public class XuanjiAutoConfiguration {
     public BotRegistry xuanjiBotRegistry(XuanjiProperties props,
                                          ObjectProvider<ExecutorService> eventExecutorProvider) {
         ExecutorService eventExecutor = eventExecutorProvider.getIfAvailable();
+        SdkLog.setSuccessEnabled(props.getLog().isSuccess());
+        SdkLog.setSlowThresholdMs(props.getLog().getSlowHandlerMs());
+        SdkLog.setRawMaxLength(props.getDebug().getRawMaxLength());
         BotRegistry registry = new BotRegistry();
         for (XuanjiProperties.BotEntry e : props.resolveBots()) {
             String appId = e.getAppId();
@@ -62,27 +67,124 @@ public class XuanjiAutoConfiguration {
                         "[xuanji] 机器人 " + e.getName() + " 使用 webhook 方式必须配置回调路径："
                                 + "xuanji.bots[].path（推荐）或 xuanji.webhook.path");
             }
+            // 事件订阅：subscribe-all=true（默认）订阅全部；false 则必须显式列出 events
+            java.util.List<String> events = e.resolveEvents();
+            if (!e.isSubscribeAll() && events.isEmpty()) {
+                throw new IllegalStateException("[xuanji] 机器人 " + e.getName()
+                        + " 配置了 subscribe-all: false，但没有填写 events（可选项："
+                        + String.join(", ", com.xuanji.qqbot.event.Intents.names(
+                        com.xuanji.qqbot.event.Intents.allSupported())) + "）");
+            }
+            long intents = e.isSubscribeAll()
+                    ? com.xuanji.qqbot.event.Intents.allSupported()
+                    : XuanjiWebsocketAutoConfiguration.resolveIntents(events);
+
             XuanjiProperties.Media m = props.getMedia();
             Bot.Builder builder = Bot.builder().appId(appId).appSecret(secret)
                     .media(new com.xuanji.qqbot.MediaSpec(
                             m.getConnectTimeout(), m.getRequestTimeout(), m.getRetry()));
-            if (eventExecutor != null) {
+            // 线程池：默认共享；配了 event-pool-size 的机器人用独立池（避免互相拖累）
+            Integer ownPoolSize = e.getEventPoolSize();
+            if (ownPoolSize != null && ownPoolSize > 0) {
+                ExecutorService own = newEventPool(ownPoolSize, e.getName());
+                registry.registerPool(own);
+                builder.eventExecutor(own);
+            } else if (eventExecutor != null) {
                 builder.eventExecutor(eventExecutor);
             }
             Bot bot = builder.build();
+            if (webhook) {
+                bot.markWebhookMode();
+            }
             bot.events().setBotTag(e.getMode() + "/" + appId);
             bot.events().setLogRawPayload(props.getDebug().isRawPayload());
+            bot.subscriptions().setIntents(intents);
+            XuanjiProperties.Retry retry = props.getRetry();
+            bot.apiCall().setRetryPolicy(new com.xuanji.qqbot.http.RetryPolicy(
+                    retry.getMaxRetries(), retry.getBaseDelay(), java.time.Duration.ofSeconds(5),
+                    0.2, java.util.Set.of(), retry.isRetryPost()));
+            // 机器人昵称只有连通平台后才拿得到（GET /users/@me），失败不影响启动
+            String platformName = bot.refreshBotName();
             registry.register(new BotRegistry.Entry(
-                    e.getName(), appId, e.getMode(), bot,
-                    XuanjiWebsocketAutoConfiguration.resolveIntents(e.getIntents()), secret, path));
-            log.info("[xuanji] 创建机器人 {} ({}) appId={}{}",
+                    e.getName(), appId, e.getMode(), bot, intents, secret, path, platformName));
+            log.info("[xuanji] 创建机器人 {} ({}) appId={} 名称={} 订阅全部={}{}",
                     e.getName(), e.getMode(), XuanjiWebsocketAutoConfiguration.mask(appId),
+                    platformName == null ? "未获取" : platformName, e.isSubscribeAll(),
                     webhook ? " path=" + path : "");
         }
         if (registry.all().isEmpty()) {
             log.warn("[xuanji] 未配置任何机器人（xuanji.bots 或 xuanji.websocket/webhook）");
         }
+        logBootSummary(props, registry);
         return registry;
+    }
+
+    /**
+     * 新建事件线程池（有界队列 + 丢弃告警 + 命名线程）。
+     *
+     * @param poolSize 线程数
+     * @param name     机器人名称（线程名用）
+     * @return 线程池
+     */
+    private static ExecutorService newEventPool(int poolSize, String name) {
+        AtomicInteger idx = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
+        int capacity = 2000;
+        String prefix = "xuanji-event-" + (name == null || name.isBlank() ? "" : name + "-");
+        return new ThreadPoolExecutor(poolSize, poolSize, 60, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(capacity), r -> {
+            Thread t = new Thread(r, prefix + idx.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        }, (r, executor) -> {
+            int c = rejected.incrementAndGet();
+            if (c == 1 || c % 100 == 0) {
+                SdkLog.of(log, LogDomain.BOOT, name)
+                        .field("累计丢弃", c)
+                        .field("池大小", poolSize)
+                        .field("队列容量", capacity)
+                        .warn("事件队列已满", "handler 处理不过来，已丢弃事件；可加大 event-pool-size 或 queue-capacity");
+            }
+        });
+    }
+
+    /**
+     * 启动摘要：一眼看清「跑了几台、什么模式、订阅了什么、超时多少」。
+     */
+    private void logBootSummary(XuanjiProperties props, BotRegistry registry) {
+        try {
+            int ws = registry.byMode("websocket").size();
+            int hook = registry.byMode("webhook").size();
+            String version = com.xuanji.qqbot.Bot.class.getPackage().getImplementationVersion();
+            SdkLog.of(log, LogDomain.BOOT, "xuanji")
+                    .field("版本", version == null ? "dev" : version)
+                    .field("机器人", "共 " + registry.all().size() + " 台（websocket=" + ws + "，webhook=" + hook + "）")
+                    .field("事件线程池", props.getEvent().getPoolSize()
+                            + "（队列 " + props.getEvent().getQueueCapacity() + "）")
+                    .field("媒体超时", props.getMedia().getConnectTimeout() + "/" + props.getMedia().getRequestTimeout())
+                    .field("慢处理阈值", SdkLog.slowThresholdMs() + "ms")
+                    .field("控制台编码", consoleEncodingHint())
+                    .info("SDK 启动完成");
+        } catch (RuntimeException e) {
+            log.debug("[xuanji] 启动摘要构造失败", e);
+        }
+    }
+
+    /**
+     * 控制台编码提示：Windows 下 JVM 用 UTF-8 而控制台是 GBK 时，中文会变乱码。
+     *
+     * @return 编码说明（可能附带修复建议）
+     */
+    static String consoleEncodingHint() {
+        String enc = System.getProperty("file.encoding", "UTF-8");
+        boolean win = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String upper = enc.toUpperCase();
+        boolean gbkFamily = upper.contains("GBK") || upper.contains("GB2312") || upper.contains("GB18030")
+                || upper.contains("936");
+        if (win && !gbkFamily) {
+            return enc + "（Windows 控制台若是 GBK，中文可能乱码：chcp 65001，或 -Dfile.encoding=GBK）";
+        }
+        return enc;
     }
 
     /**
@@ -97,14 +199,27 @@ public class XuanjiAutoConfiguration {
     public ExecutorService xuanjiEventExecutor(XuanjiProperties props) {
         int n = Math.max(0, props.getEvent().getPoolSize());
         if (n == 0) {
+            log.warn("[xuanji] 事件线程池大小为 0，事件将在收包线程同步执行（慢 handler 会阻塞收包）");
             return null;
         }
+        int capacity = Math.max(1, props.getEvent().getQueueCapacity());
         AtomicInteger idx = new AtomicInteger();
+        AtomicInteger rejected = new AtomicInteger();
         return new ThreadPoolExecutor(n, n, 60, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(), r -> {
+                new LinkedBlockingQueue<>(capacity), r -> {
             Thread t = new Thread(r, "xuanji-event-" + idx.incrementAndGet());
             t.setDaemon(true);
             return t;
+        }, (r, executor) -> {
+            int c = rejected.incrementAndGet();
+            // 只在首次与每 100 次打一条，避免把磁盘刷爆
+            if (c == 1 || c % 100 == 0) {
+                SdkLog.of(log, LogDomain.BOOT, "xuanji")
+                        .field("累计丢弃", c)
+                        .field("池大小", n)
+                        .field("队列容量", capacity)
+                        .warn("事件队列已满", "handler 处理不过来，已丢弃事件；可加大 xuanji.event.pool-size 或 queue-capacity");
+            }
         });
     }
 }

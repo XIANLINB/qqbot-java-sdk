@@ -1,6 +1,8 @@
 package com.xuanji.qqbot.spring;
 
 import com.xuanji.qqbot.json.Json;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import com.xuanji.qqbot.webhook.WebhookCodec;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -72,7 +74,14 @@ public class XuanjiWebhookController {
             return;
         }
         // 分发到该机器人自己的事件总线（原始报文统一在 Events 打印，受 logRawPayload 控制）
-        codec.dispatch(rawBody, entry.bot().events());
+        try {
+            codec.dispatch(rawBody, entry.bot().events());
+        } catch (RuntimeException e) {
+            // 兜底：分发异常不能让平台收到 5xx（否则会重推并可能重复处理），照常回 ACK
+            SdkLog.of(log, LogDomain.HOOK, entry.tag())
+                    .exception(e)
+                    .error("webhook 事件分发");
+        }
         writeJson(response, 200, WebhookCodec.callbackAck());
     }
 

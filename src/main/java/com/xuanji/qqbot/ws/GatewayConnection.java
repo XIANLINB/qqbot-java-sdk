@@ -122,14 +122,14 @@ public final class GatewayConnection implements AutoCloseable {
         try {
             root = Json.mapper().readTree(text);
         } catch (Exception e) {
-            log.debug("ws json parse error: {}", e.getMessage());
+            log.debug("[{}] ws json parse error: {}", botTag(), e.getMessage());
             return;
         }
         int op = root.path("op").asInt(-1);
         switch (op) {
             case 10 -> {
                 heartbeatIntervalMs = root.path("d").path("heartbeat_interval").asLong(45_000L);
-                log.info("收到 Hello heartbeat_interval={}ms，发送 {}", heartbeatIntervalMs,
+                log.info("[{}] 收到 Hello heartbeat_interval={}ms，发送 {}", botTag(), heartbeatIntervalMs,
                         (resumeCapable && sessionId.get() != null) ? "Resume" : "Identify");
                 if (resumeCapable && sessionId.get() != null) {
                     sendResume();
@@ -141,11 +141,11 @@ public final class GatewayConnection implements AutoCloseable {
             case 0 -> onDispatch(root);
             case 7 -> {
                 // 官方合法行为：通知客户端重连；用 info 降低噪音
-                log.info("服务端要求重连 (op=7)，将自动重连");
+                log.info("[{}] 服务端要求重连 (op=7)，将自动重连", botTag());
                 markDead(WsCloseReason.SERVER_RECONNECT);
             }
             case 9 -> {
-                log.warn("会话无效 (op=9)，需重新 Identify");
+                log.warn("[{}] 会话无效 (op=9)，需重新 Identify", botTag());
                 sessionId.set(null);
                 markDead(WsCloseReason.INVALID_SESSION);
             }
@@ -153,7 +153,7 @@ public final class GatewayConnection implements AutoCloseable {
                 ackReceived.set(true);
                 missedAcks.set(0);
             }
-            default -> log.info("收到 WS op={} t={} d={}", op, root.path("t").asText(null),
+            default -> log.info("[{}] 收到 WS op={} t={} d={}", botTag(), op, root.path("t").asText(null),
                     truncate(root.path("d").toString(), 200));
         }
     }
@@ -204,7 +204,7 @@ public final class GatewayConnection implements AutoCloseable {
         d.put("session_id", sessionId.get());
         d.put("seq", seq.get());
         sendRaw(Map.of("op", 6, "d", d));
-        log.info("发送 Resume session={} seq={}", sessionId.get(), seq.get());
+        log.info("[{}] 发送 Resume session={} seq={}", botTag(), sessionId.get(), seq.get());
     }
 
     private void startHeartbeat() {
@@ -269,7 +269,7 @@ public final class GatewayConnection implements AutoCloseable {
             try {
                 onDead.accept(new Disconnect(reason, closeCode));
             } catch (Exception e) {
-                log.warn("onDead 回调异常: {}", e.getMessage());
+                log.warn("[{}] onDead 回调异常: {}", botTag(), e.getMessage());
             }
         }
     }
@@ -382,8 +382,8 @@ public final class GatewayConnection implements AutoCloseable {
 
         @Override
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-            log.debug("ws closed: {} {}", statusCode, reason);
             GatewayConnection c = conn;
+            log.debug("[{}] ws closed: {} {}", c == null ? "" : c.botTag(), statusCode, reason);
             if (c != null) {
                 // close code 按官方错误码表交由 Supervisor 决策（4009 可 Resume / 4006、4007 需 Identify / 4914、4915 停止）
                 c.markDead(WsCloseReason.SOCKET_CLOSED, statusCode);
@@ -393,8 +393,8 @@ public final class GatewayConnection implements AutoCloseable {
 
         @Override
         public void onError(WebSocket webSocket, Throwable error) {
-            log.warn("ws error: {}", error.getMessage());
             GatewayConnection c = conn;
+            log.warn("[{}] ws error: {}", c == null ? "" : c.botTag(), error.getMessage());
             if (c != null) {
                 c.markDead(WsCloseReason.SOCKET_ERROR);
             }

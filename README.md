@@ -2,22 +2,47 @@
 
 # qqbot-java-sdk
 
-轻量级 QQ 官方机器人 Java SDK（OpenAPI api-v2）
+**让 Java 开发者在 10 分钟内接上 QQ 官方机器人** — 轻量、中文排错、断线自愈
+
+`Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT` · `Maven Central`
 
 **QQ官方机器人开发交流群：[1019955788](https://qm.qq.com/q/1019955788)**
 
 </div>
 
+**给谁用**：用 Java / Spring Boot 开发 QQ 群机器人、单聊机器人的个人和团队——不想被 WebSocket 重连、富媒体上传、错误码翻译这些底层细节拖住的人。
+
+**凭什么选它**
+
+- **只依赖 3 个库**（Jackson、slf4j、BouncyCastle），Spring 相关全部 `optional`，纯 Java 工程也能直接用
+- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、20 类事件
+- **排错不用猜**：内置 296 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
+- **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
+
+## 目录
+
+| 想了解 | 跳转 |
+|--------|------|
+| 最快跑通 | [快速开始](#快速开始) |
+| 几个必须先搞懂的概念 | [核心概念](#核心概念) |
+| 支持哪些官方能力 | [能力矩阵](#能力矩阵) |
+| 订阅 / 开关事件 | [事件与订阅](#事件与订阅) |
+| 全部配置项 | [配置参考](#配置参考) |
+| 出问题怎么查 | [日志与排错](#日志与排错) |
+| 同时跑多台机器人 | [多机器人](#多机器人) |
+| 个人 / 企业怎么选 | [开发者指引](#开发者指引) |
+| 许可证与合规 | [License](#license) |
+
 > **QQ 机器人官方文档**：https://bot.q.qq.com/wiki/develop/api-v2/
 >
-> 使用本 Java-SDK 默认您了解并熟悉 **Java 基本语法**以及 **SpringBoot 框架**开发体系。
+> 使用本 SDK 默认你熟悉 **Java 基本语法**与 **Spring Boot** 开发体系。
 
 ## 环境要求
 
 | 依赖 | 版本 |
 |------|------|
 | JDK | 17+ |
-| Spring Boot | 3.x / 4.x（已在 4.0.8 验证） |
+| Spring Boot | 3.x / 4.x（CI 覆盖 3.4 / 3.5 / 4.0） |
 | Maven | 3.8+ |
 
 ```xml
@@ -38,14 +63,14 @@
 xuanji:
   # ---- WebSocket 机器人（推荐，无需公网）----
   bots:
-    - name: 机器人A
+    - name: 机器人A                  # 本地标识；平台昵称连上网后自动获取
       mode: websocket
       app-id: 你的AppID
       app-secret: 你的AppSecret
-      intents:                       # 可不配，默认订阅 SDK 全部支持事件
-        - GROUP_AND_C2C_EVENT
-        - GROUP_MEMBER_EVENT
-        - INTERACTION
+      subscribe-all: true            # 默认 true = 订阅 SDK 全部支持事件
+      # subscribe-all: false         # false 时必须填 events
+      # events: [GROUP_AND_C2C_EVENT, GROUP_MEMBER_EVENT, INTERACTION]
+      # event-pool-size: 4           # 该机器人独立事件线程池；不配则用共享池
 
   # ---- 追加 Webhook 机器人（需公网 HTTPS，端口限 80/443/8080/8443）----
   #   - name: 机器人B
@@ -54,9 +79,10 @@ xuanji:
   #     app-secret: yyy
   #     path: /xuanji/webhook          # webhook 方式必须配置回调路径
 
-  # 事件回调线程池（全部机器人共享，默认 8；0=收包线程同步执行，不建议）
+  # 事件回调线程池（全部机器人共享，默认 8 线程 / 队列 2000）
   # event:
   #   pool-size: 8
+  #   queue-capacity: 2000
 
   # 富媒体上传（可不配，默认 60s 连接 / 60s 请求 / 网络失败重试 1 次）
   # media:
@@ -64,9 +90,15 @@ xuanji:
   #   request-timeout: 60s
   #   retry: 1
 
-  # 调试：打印 WS/Webhook 收发原始报文（默认 false）
+  # 日志（默认：成功日志开、慢处理阈值 1000ms）
+  # log:
+  #   success: true
+  #   slow-handler-ms: 1000
+
+  # 原始报文（默认开启；单条超过 4000 字符截断）
   # debug:
-  #   raw-payload: false
+  #   raw-payload: true
+  #   raw-max-length: 4000
 ```
 
 单机器人也可以用更短的旧写法（`xuanji.websocket.enable: true` + app-id/app-secret），两种写法等价。
@@ -98,7 +130,7 @@ public class HelloPlugin {
 }
 ```
 
-启动 Spring Boot 应用，日志出现 `[xuanji] WebSocket 网关已连接` 即接入成功。
+启动 Spring Boot 应用，日志出现 `[xuanji][websocket][{bot}] 网关已连接` 即接入成功。
 
 > 群聊里记得 **@机器人** 再发「你好」；未 @ 的普通群消息不会触发带 `at = At.REQUIRED` 的指令。
 
@@ -121,7 +153,7 @@ public void onNoAt(GroupMessageCreate msg) {
 ```
 
 - **返回值即回复**：方法返回 `String`（或 `PostMessage`）自动作为被动回复发送
-- **content 注入**：方法参数声明 `String` 直接触发匹配正文；声明 `Bot` 自动绑定为收到事件的那台
+- **content 注入**：方法参数声明 `String` 直接拿到匹配正文；声明 `Bot` 自动绑定为收到事件的那台
 - **`@Order`**：插件类与方法都可标注，值小的先触发（Spring 语义）
 
 ### Webhook 方式
@@ -130,11 +162,150 @@ public void onNoAt(GroupMessageCreate msg) {
 2. 开放平台配置回调地址：`https://你的域名:端口/xuanji/webhook`
 3. 验签（Ed25519）、回调地址验证（op=13）、事件分发全部自动处理
 
-### 多机器人说明
+## 核心概念
 
-- 全部机器人共用同一套插件代码；`Bot` 参数注入收到事件的那台，`bot.reply` 天然路由正确
-- **openid 按 appid 隔离**：同一个群对两台机器人的 `group_openid` 不同，切勿把 A 的 openid 给 B 用
-- `bot.connectState()` 可随时查询连接状态（NOT_CONNECTED / CONNECTING / CONNECTED / RECONNECTING / CLOSED）
+搞清这 5 件事，后面基本不会踩坑：
+
+**1. 主动消息 vs 被动回复**
+
+| | 触发方式 | 时效 / 次数 | 配额 |
+|---|---|---|---|
+| 被动回复 | 携带事件的 `msg_id`（或 `event_id`） | 群 **60 分钟 / 5 次**（开发者为群主或管理员时 50 次）；单聊 60 分钟 / 4 次 | 不占主动配额 |
+| 主动消息 | 不带 `msg_id` | 无时效 | 单关系 **20 qpm + 1000 条/天**；Bot 维度按认证等级 |
+
+被动额度用完后想继续对话，可以用 **群消息的 `msg_id` 私聊回复**该发送者（`replyC2cToGroupSender`），它走的是被动额度。
+
+**2. 三个 ID 别混**
+
+| 字段 | 从哪来 | 用途 |
+|---|---|---|
+| `msg_id` | 事件 `d.id` | 被动回复；同一 `msg_id` 多次回复要递增 `msg_seq` |
+| `msg_seq` | SDK 自动递增 | 防「同 msg_id + msg_seq 重复发送失败」 |
+| `event_id` | 事件信封最外层 `id` | 回复交互/进群等系统事件（与 msg_id 二选一） |
+
+**3. openid 按 appid 隔离**
+
+同一个群、同一个用户，对两台机器人是**不同的 openid**。A 机器人的 `group_openid` 给 B 用会报「无效或越权」。群场景还有 `member_openid`（群成员维度）、`user_openid`（单聊维度），别互相替换。
+
+**4. 订阅有两层**
+
+| 层 | 决定什么 | 生效方式 |
+|---|---|---|
+| `subscribe-all / events`（yml） | 平台推什么（WebSocket Identify 的 intents） | 改完需重连 |
+| `bot.subscriptions()`（代码） | 已收到的事件是否分发给业务 | 即时生效，不影响平台推送 |
+
+**5. 富媒体是三段式**
+
+`上传拿 file_info → 带上 msg_type=7 和 media.file_info 发送`。
+要平台托管图片（如 Markdown 里长期可用的图）走另一条：`mediaLibrary().upload(...)` 换 `qqbot-media://` 引用。
+
+## 能力矩阵
+
+| 能力域 | 覆盖 | 说明 |
+|--------|------|------|
+| 鉴权 | ✅ | token 获取/提前刷新/失败降级复用 |
+| 群聊消息 | ✅ | 文本 / Markdown / 富媒体 / 图文卡片 / Ark / 引用 / 撤回 |
+| 单聊消息 | ✅ | 同上 + 流式 / 输入中 / 互动召回 |
+| 跨场景 | ✅ | 群消息 `msg_id` 私聊回复发送者 |
+| 富媒体 | ✅ | URL / base64 / 分片上传，独立超时与重试 |
+| 素材管理 | ✅ | `qqbot-media://` 引用（10MB、100 张、90 天滑动） |
+| 群管理 | ✅ | 信息 / 成员 / 黑名单 / 禁言 / 入群申请与审批 / 自动审批策略 |
+| 菜单与面板 | ✅ | 自定义菜单、指令面板 CRUD 与投放 |
+| 机器人信息 | ✅ | 详情 / 分享链接 / 用户信息 |
+| 事件 | ✅ | 20 类事件 + 目录 + 运行时订阅 |
+| WebSocket | ✅ | 心跳、Resume、分片、close code 决策、状态快照 |
+| Webhook | ✅ | Ed25519 验签、op=13、op=12 ACK |
+| 错误码 | ✅ | 296 条 + 中文建议 + 异常分型 |
+| **频道域**（guild/channel） | ✅ 新增 | 频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频，见 `bot.channel()` |
+
+## 事件与订阅
+
+```yaml
+bots:
+  - name: botA
+    subscribe-all: true        # 默认：全部已知事件位（群/单聊 + 频道 + 私信 + 论坛 + 音频 + 审核）
+    # subscribe-all: false
+    # events: [GROUP_AT_MESSAGE_CREATE, C2C_MESSAGE_CREATE, INTERACTION]   # 只订这几个
+```
+
+> `subscribe-all: true` 会把官方 intents 表里**所有**已知位都带上。官方只对
+> `GUILDS` / `GUILD_MEMBERS` / `PUBLIC_GUILD_MESSAGES` 默认开放，其余（`GUILD_MESSAGES`、
+> `FORUMS_EVENT`、`AUDIO_ACTION`、`MESSAGE_AUDIT` 等）需要先在开放平台申请；
+> 带了无权限的位，Identify 会被拒（close 4014）且**整条连接起不来**。
+> 遇到这种情况把 `subscribe-all` 改成 `false`，用 `events` 只列已授权的位。
+
+```java
+// 查看全部事件：事件名 / 中文名 / intent / 可订阅 / 是否启用
+List<Subscriptions.State> all = bot.subscriptions().list();
+
+// 单个或批量开关（即时生效，不重连）
+bot.subscriptions().disable("GROUP_MESSAGE_CREATE");
+bot.subscriptions().disableAll(List.of("FRIEND_ADD", "FRIEND_DEL"));
+bot.subscriptions().enableAll();
+
+// 协议级 intents（决定平台推什么，改动需重连）
+long bits = bot.intents();
+```
+
+可选 intent：`GROUP_AND_C2C_EVENT`、`GROUP_MEMBER_EVENT`（**群成员事件是独立 intent，最容易漏**）、`INTERACTION`、`PUBLIC_GUILD_MESSAGES` 等。名称大小写不敏感，`-`/空格均可；未知名称会 WARN 并兜底为「订阅全部」。
+
+注解一览见 [注解表](#注解表)，事件字段见 `docs/guide/03-事件订阅.md`。
+
+## 多机器人
+
+- 全部机器人共用同一套插件代码；注入的 `Bot` 参数自动指向收到事件的那台，`bot.reply` 天然路由正确
+- **openid 按 appid 隔离**，不能跨机器人混用
+- `bot.platformName()` 是平台侧昵称（连上后自动获取），配置里的 `name` 只是本地标识
+- `bot.connectionInfo()` 查状态：状态、接入方式、最后断开原因与 close code、距下次重连时间
+- 重业务机器人可给它单独开事件线程池（`event-pool-size`），避免挤占其他机器人
+
+## 配置参考
+
+| 配置项 | 默认 | 说明 |
+|--------|------|------|
+| `xuanji.bots[].name` | app-id | **本地标识**；平台昵称连上后自动获取 |
+| `xuanji.bots[].mode` | `websocket` | `websocket` / `webhook` |
+| `xuanji.bots[].app-id` | 环境变量 `QQBOT_APP_ID` | AppID |
+| `xuanji.bots[].app-secret` | 环境变量 `QQBOT_APP_SECRET` | AppSecret |
+| `xuanji.bots[].subscribe-all` | `true` | 订全部；`false` 时必须配 `events` |
+| `xuanji.bots[].events` | — | 指定 intent 名（`subscribe-all: false` 生效） |
+| `xuanji.bots[].intents` | — | 旧字段，等价 `events` |
+| `xuanji.bots[].event-pool-size` | 共享池 | 该机器人独立事件线程池 |
+| `xuanji.bots[].path` | — | webhook 回调路径，`mode: webhook` 必配 |
+| `xuanji.webhook.path` | `/xuanji/webhook` | 全局回调路径兜底 |
+| `xuanji.event.pool-size` | `8` | 共享事件池线程数；`0`=收包线程同步执行 |
+| `xuanji.event.queue-capacity` | `2000` | 排队上限，满则丢弃并告警 |
+| `xuanji.media.connect-timeout` | `60s` | 富媒体上传连接超时 |
+| `xuanji.media.request-timeout` | `60s` | 富媒体上传请求超时 |
+| `xuanji.media.retry` | `1` | 网络类失败重试次数（业务错误不重试） |
+| `xuanji.log.success` | `true` | 成功日志开关 |
+| `xuanji.log.slow-handler-ms` | `1000` | 慢处理阈值；`0`=关闭 |
+| `xuanji.debug.raw-payload` | `true` | 打印原始报文与请求/响应体 |
+| `xuanji.debug.raw-max-length` | `4000` | 原始报文单条截断长度；`0`=不截断 |
+| `xuanji.websocket.enable` / `app-id` / `app-secret` | — | 旧单机器人写法 |
+| `xuanji.websocket.subscribe-all` / `events` / `fail-fast` | `true` / — / `true` | 旧写法订阅与启动策略 |
+| `xuanji.webhook.enable` / `app-id` / `app-secret` / `path` | — | 旧单机器人 webhook 写法 |
+
+## 日志与排错
+
+统一格式，域 + 结局 + 字段 + 耗时：
+
+```
+[websocket/1905][OUT] 发送群消息 成功 [群=G1][msg_id=ROBOT1.0_...][http=200][cost=134ms]
+[websocket/1905][OUT] 发送群消息 失败 [群=G1][err_code=40054003][message=机器人不是群成员][hint=请先将机器人加入群聊]
+[websocket/1905][IN] 群聊艾特消息 [群ID=G1][消息ID=M1][内容=你好]
+[websocket/1905][SLOW] 事件处理 慢 [cost=1200ms] 超过阈值 1000ms
+```
+
+排查顺序：**有没有连上**（`[WS]` 网关就绪/安排重连）→ **收到没有**（`[IN]`）→ **处理没有**（`[IN] 事件处理` + `[SLOW]`）→ **发出没有**（`[OUT]` 成功/失败带 `err_code`/`hint`）。
+
+| 层级 | 开关 |
+|---|---|
+| 开发调试 | `logging.level.com.xuanji.qqbot: DEBUG` |
+| 只看异常 | `logging.level.com.xuanji.qqbot: WARN` |
+| 原始报文 | `xuanji.debug.raw-payload: true`（默认开，单条 4000 字符截断） |
+
+完整对照表见 `docs/guide/09-日志与排查.md`。
 
 ## 消息类型一览
 
@@ -147,49 +318,52 @@ public void onNoAt(GroupMessageCreate msg) {
 | 富媒体（图片/语音/视频/文件） | 7 | `proactiveMsg*Media` | `replyMedia` |
 | 图文卡片 | 8 | `proactiveMsg*Card` | `replyCard` |
 
-Markdown 内还可嵌入：`<@openid>` @成员、`<qqbot-cmd-enter/>` 回车指令、`<qqbot-cmd-input/>` 参数指令。
+被动时效（官方 2026-11-17 起）：单聊 60 分钟 / 4 次；**群聊 60 分钟 / 5 次**（开发者为该群群主或管理员时 50 次）。
+
+Markdown / 文本内可嵌入：
+
+- `<@member_openid>` 旧协议 @（实测可用）
+- `<qqbot-at-user id="openid" />` 新协议 @
+- `<qqbot-at-everyone />` @全体（需群管理员，每群每天 1 次）
+- `<qqbot-cmd-enter/>` 回车指令、`<qqbot-cmd-input/>` 参数指令
+
+对应 `MarkdownTags.at / atUser / atEveryone / cmdEnter / cmdInput`；图片用
+`MarkdownImages.image(url, alt, 宽, 高)`，url 支持公网地址与 `qqbot-media://` 引用。
 
 ## Bot 能力表（动作方法）
 
 | 方法 | 说明 |
 |------|------|
 | `getBotInfo()` | 获取机器人详情 |
+| `getUserInfo(userOpenid)` | 用户基本信息（昵称/头像/union_openid/是否接受主动） |
 | `generateShareUrl(callbackData?)` | 生成机器人分享/添加链接 |
-| `proactiveMsgGroup(groupOpenid, content)` | 主动发群文本 |
-| `proactiveMsgC2c(userOpenid, content)` | 主动发单聊文本 |
-| `proactiveMsgGroupMarkdown / C2cMarkdown(...)` | 主动发 Markdown（可带键盘） |
-| `proactiveMsgGroupArk / C2cArk(...)` | 主动发 Ark 卡片 |
-| `proactiveMsgGroupCard / C2cCard(...)` | 主动发图文卡片 |
-| `proactiveMsgGroupMedia / C2cMedia(...)` | 主动发富媒体 |
-| `reply(event, content/body)` | 被动回复（自动带 msg_id/event_id，msg_seq 自动递增） |
-| `replyMarkdown(event, md, keyboard?)` | 被动回 Markdown（可带键盘） |
-| `replyArk(event, ark)` / `replyCard(event, card)` | 被动回卡片 |
-| `replyMedia(event, fileInfo)` | 被动回富媒体 |
-| `wakeupMsgC2c(userOpenid, content)` | 互动召回（is_wakeup，30 天 4 周期） |
-| `typingC2c(userOpenid, seconds)` | 「正在输入」状态 |
-| `streamC2cFirst/Append/Finish/Text(...)` | 单聊流式消息（AI 逐段输出） |
-| `recallGroupMsg / recallC2cMsg(...)` | 撤回（2 分钟内） |
+| `proactiveMsgGroup / C2c(...)` | 主动发文本 |
+| `proactiveMsg*Markdown / Ark / Card / Media` | 主动发其它类型 |
+| `reply(event, content/body)` | 被动回复（自动带 msg_id/event_id，msg_seq 自增） |
+| `replyMarkdown / replyArk / replyCard / replyMedia` | 被动回其它类型 |
+| `replyC2cToGroupSender(userOpenid, groupMsgId, content)` | 用群消息 msg_id 私聊回复发送者（走被动额度） |
+| `wakeupMsgC2c(...)` | 互动召回（30 天 4 周期） |
+| `typingC2c(userOpenid, seconds)` | 「正在输入」 |
+| `streamC2cFirst/Append/Finish/Text(...)` | 单聊流式消息 |
+| `recallGroupMsg / recallC2cMsg(...)` | 撤回（2 分钟内，已撤回幂等） |
 | `uploadMedia / uploadGroupMediaUrl / sendMedia(...)` | 富媒体上传与发送 |
+| `mediaLibrary()` | 素材管理（平台托管图片，换 `qqbot-media://`） |
 | `passiveMsgGroupWithReference(...)` | 引用回复 |
 | `respondInteraction(id/event, code)` | 响应按钮互动（3 秒内） |
-| `group()` | 群管理（见下） |
-| `joinApproval()` | 入群自动审批策略（CRUD/执行/白名单） |
-| `menuPanel()` | 自定义菜单、指令面板（增删改查/关联对象） |
-| `connectState()` | WebSocket 连接状态查询 |
-| `events()` | 事件总线（一般用注解即可） |
+| `group()` | 群管理 |
+| `channel()` | 频道域（频道/子频道/消息/成员/身份组/权限/公告/精华/日程/表态/私信/论坛/音频） |
+| `async()` | 异步门面（CompletableFuture），适合并行编排 |
+| `joinApproval()` | 入群自动审批策略 |
+| `menuPanel()` | 自定义菜单、指令面板 |
+| `proactiveThrottle()` | 主动消息本地削峰（可选） |
+| `subscriptions()` | 运行时事件订阅开关 |
+| `connectionInfo()` / `connectState()` | 连接状态快照 / 枚举 |
+| `platformName()` | 平台侧机器人昵称 |
+| `events()` | 事件总线 |
 
-`group()` 群管理能力：
-
-| 方法 | 说明 |
-|------|------|
-| `getGroupInfo(groupOpenid)` | 群基本信息（名称/人数/标签） |
-| `getBotState(groupOpenid)` | 机器人群内状态（角色/权限） |
-| `listMembers / getMember(...)` | 群成员列表/详情 |
-| `batchRemoveMembers(...)` | 批量移除成员 |
-| `listBlacklist / blacklistAdd / blacklistDel` | 群黑名单 |
-| `getRestrictChatSetting / muteMember / unmuteMember` | 禁言查询与设置 |
-| `listJoinRequests(...)` | 入群申请列表 |
-| `approveJoinRequest / declineJoinRequest(...)` | 入群审批 |
+`group()` 群管理能力：`getGroupInfo` / `getBotState` / `listMembers` / `getMember` / `batchRemoveMembers` /
+`listBlacklist` / `blacklistAdd` / `blacklistDel` / `getRestrictChatSetting` / `muteMember` / `unmuteMember` /
+`listJoinRequests` / `approveJoinRequest` / `declineJoinRequest`。
 
 ## 注解表
 
@@ -199,29 +373,43 @@ Markdown 内还可嵌入：`<@openid>` @成员、`<qqbot-cmd-enter/>` 回车指�
 | `@C2cMessageCreateEvent` | 单聊消息 |
 | `@GroupAtMessageCreateEvent` | 群 @ 机器人消息（未开全量时） |
 | `@GroupMessageCreateEvent` | 群消息（全量模式，含 @） |
-| `@GroupAddRobotEvent` / `@GroupDelRobotEvent` | 机器人进群/退群 |
-| `@GroupMemberAddEvent` / `@GroupMemberRemoveEvent` | 群成员加入/退出 |
-| `@GroupMsgReceiveEvent` / `@GroupMsgRejectEvent` | 群推送开启/关闭 |
-| `@C2cMsgReceiveEvent` / `@C2cMsgRejectEvent` | 单聊推送开启/关闭 |
-| `@FriendAddEvent` / `@FriendDelEvent` | 添加/删除好友 |
+| `@GroupAddRobotEvent` / `@GroupDelRobotEvent` | 机器人进群 / 退群 |
+| `@GroupMemberAddEvent` / `@GroupMemberRemoveEvent` | 群成员加入 / 退出 |
+| `@GroupMsgReceiveEvent` / `@GroupMsgRejectEvent` | 群推送开启 / 关闭 |
+| `@C2cMsgReceiveEvent` / `@C2cMsgRejectEvent` | 单聊推送开启 / 关闭 |
+| `@FriendAddEvent` / `@FriendDelEvent` | 添加 / 删除好友 |
 | `@GroupJoinRequestEvent` | 用户申请加群 |
 | `@SubscribeMessageStatusEvent` | 订阅消息授权变更 |
 | `@InteractionCreateEvent` | 按钮等互动回调 |
 | `@AnyEvent` | 接收全部事件，自行按 `event.type()` 细分 |
-| `@Command` | 内容过滤与 @ 语义：`type` 匹配方式（PREFIX/SUFFIX/EXACT/REGEX，可多个命中即触发）；`at` 三态——`At.REQUIRED` 必须 @、`At.ANY` 不关心（默认）、`At.NOT` 必须未 @ |
-| `@Order` | 插件类/监听方法执行顺序，值小的先触发 |
+| `@Command` | 内容过滤与 @ 语义：`type`（PREFIX/SUFFIX/EXACT/REGEX）、`at`（REQUIRED/ANY/NOT） |
+| `@Order` | 插件类 / 监听方法执行顺序，值小的先触发 |
 
 ## 可靠性说明
 
-- WebSocket 断线自动重连：优先 Resume 补发漏掉的事件；按官方错误码表决策（连接过期续传 / 会话失效重鉴权 / 下架封禁停止重连并告警）
+- **错误码可查**：`ApiException` 带 `errCode / traceId / httpStatus / detail`，可用 `category()`、`hint()`、`describe()` 拿分类与中文建议；内置 296 条
+- **异常按动作分型**：`RateLimitException`（退避）、`AuthException`（凭据）、`PermissionException`（权限，含 `requiredRole()`）、`MessageStateException`（过期/超次/去重/已撤回）、`MediaException`，全部继承 `ApiException`
+- **日志统一格式**：`[bot][域] 动作 结局 [字段][err_code][http][cost]`，域含 `BOOT/AUTH/WS/HOOK/IN/OUT/MEDIA/ACT/SLOW`
+- **结构化日志可选**：`SdkLog.setSink(...)` 或 `Bot.builder().logSink(...)`，实现须非阻塞
+- WebSocket 断线自动重连：优先 Resume 补发遗漏事件；按官方错误码表决策（连接过期续传 / 会话失效重鉴权 / 下架封禁停止重连并告警）
 - 心跳超时自动判死重连；重连退避 1s→60s 带抖动
-- 事件重复推送自动去重（同一消息只处理一次）
-- Webhook：Ed25519 验签失败返回 401，地址验证（op=13）自动应答；验证请求与事件推送按 `X-Bot-Appid` 头路由
-- 事件回调默认运行在 SDK 线程池（`xuanji.event.pool-size`，默认 8），慢 handler 不阻塞收包
-- 富媒体上传：独立超时（默认 60s/60s），网络类失败自动重试 1 次；分片直传每片 60s
+- 事件重复推送按 messageId 去重
+- Webhook：Ed25519 验签失败返回 401，地址验证（op=13）自动应答，`X-Bot-Appid` 路由
+- 事件回调默认运行在 SDK 线程池（`xuanji.event.pool-size`，默认 8，有界队列），慢 handler 不阻塞收包
 - access_token 自动刷新；刷新瞬时失败且旧 token 未真过期时继续复用
-- 全链路中文日志：`[IN]`/`[OUT]` 带机器人标识、动作中文名、来源（主动/被动）、内容预览；原始报文受 `debug.raw-payload` 开关
+
+## 开发者指引
+
+| 你是谁 | 建议路线 |
+|--------|----------|
+| 个人 / 小团队 | 直接按本文快速开始；先跑通单机器人，再考虑多机器人；出错先看 `[OUT] ... 失败` 里的 `hint` |
+| 企业 / 平台方 | 关注可观测（健康检查 / 指标 / MDC）、异步与重试、跨实例限流、密钥管理、发布工程——详见 `docs/guide/10-开发者指南.md` |
 
 ## License
 
-[MIT](https://opensource.org/licenses/MIT)
+本项目使用 **MIT License**，完整文本见仓库根目录 [LICENSE](LICENSE)；第三方依赖与商标声明见 [NOTICE](NOTICE)。
+
+> "QQ" 与 "QQ 机器人" 为腾讯商标。本项目是基于官方公开文档（api-v2）的独立非官方客户端，
+> 与腾讯无隶属、背书或赞助关系。
+
+

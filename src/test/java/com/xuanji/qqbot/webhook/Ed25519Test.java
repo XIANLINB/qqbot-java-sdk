@@ -56,7 +56,8 @@ class Ed25519Test {
     @Test
     void verifySignatureWithHeaders() {
         String secret = "naOC0ocQE3shWLAfffVLB1rhYPG7";
-        String ts = "1725442341";
+        // 必须用当前时间戳：verify 内含 ±10 分钟防重放窗口
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
         byte[] body = "{\"op\":0,\"t\":\"C2C_MESSAGE_CREATE\",\"d\":{\"id\":\"1\"}}"
                 .getBytes(StandardCharsets.UTF_8);
         byte[] tsBytes = ts.getBytes(StandardCharsets.UTF_8);
@@ -68,6 +69,8 @@ class Ed25519Test {
         WebhookCodec codec = WebhookCodec.of(secret);
         assertTrue(codec.verify(hexSig, ts, body));
         assertFalse(codec.verify(hexSig, "0", body));
+        // 过期时间戳（2024）应被防重放拒绝
+        assertFalse(codec.verify(hexSig, "1725442341", body));
     }
 
     private static byte[] hex(String s) {

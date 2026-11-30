@@ -1,0 +1,112 @@
+package com.xuanji.qqbot.throttle;
+
+import com.xuanji.qqbot.exception.RateLimitException;
+import com.xuanji.qqbot.model.media.Scope;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ProactiveThrottleTest {
+
+    /** 可推进的测试时钟。 */
+    static final class MutableClock extends Clock {
+        private Instant now = Instant.parse("2026-11-30T00:00:00Z");
+
+        void advance(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    @Test
+    void allowsTwentyPerMinuteThenBlocks() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(ProactiveLimits.relationOnly(), clock);
+        for (int i = 0; i < 20; i++) {
+            assertTrue(t.tryAcquire(Scope.GROUP, "G1"), "第 " + (i + 1) + " 条应放行");
+        }
+        assertFalse(t.tryAcquire(Scope.GROUP, "G1"));
+        assertEquals(20, t.sentToday(Scope.GROUP, "G1"));
+        assertEquals(60_000L, t.retryAfterMillis(Scope.GROUP, "G1"));
+
+        clock.advance(Duration.ofSeconds(61));
+        assertTrue(t.tryAcquire(Scope.GROUP, "G1"));
+    }
+
+    @Test
+    void relationsAreIndependent() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(ProactiveLimits.relationOnly(), clock);
+        for (int i = 0; i < 20; i++) {
+            assertTrue(t.tryAcquire(Scope.GROUP, "G1"));
+        }
+        assertFalse(t.tryAcquire(Scope.GROUP, "G1"));
+        assertTrue(t.tryAcquire(Scope.GROUP, "G2"));
+        assertTrue(t.tryAcquire(Scope.C2C, "G1"));
+    }
+
+    @Test
+    void dailyLimitDenies() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(new ProactiveLimits(20, 2, 0, 0), clock);
+        assertTrue(t.tryAcquire(Scope.C2C, "U1"));
+        assertTrue(t.tryAcquire(Scope.C2C, "U1"));
+        assertFalse(t.tryAcquire(Scope.C2C, "U1"));
+        assertEquals(-1L, t.retryAfterMillis(Scope.C2C, "U1"));
+        assertThrows(RateLimitException.class, () -> t.acquire(Scope.C2C, "U1", Duration.ofMillis(1)));
+    }
+
+    @Test
+    void dailyCounterResetsNextDay() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(new ProactiveLimits(20, 1, 0, 0), clock);
+        assertTrue(t.tryAcquire(Scope.C2C, "U1"));
+        assertFalse(t.tryAcquire(Scope.C2C, "U1"));
+        clock.advance(Duration.ofDays(1));
+        assertTrue(t.tryAcquire(Scope.C2C, "U1"));
+    }
+
+    @Test
+    void botLevelLimitApplies() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(new ProactiveLimits(20, 1000, 2, 0), clock);
+        assertTrue(t.tryAcquire(Scope.GROUP, "G1"));
+        assertTrue(t.tryAcquire(Scope.GROUP, "G2"));
+        // Bot 维度 2 条/分钟已用满，换群也不放行
+        assertFalse(t.tryAcquire(Scope.GROUP, "G3"));
+        // 单聊维度独立
+        assertTrue(t.tryAcquire(Scope.C2C, "U9"));
+    }
+
+    @Test
+    void acquireWaitsThenSucceeds() {
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(new ProactiveLimits(1, 100, 0, 0), clock);
+        assertTrue(t.tryAcquire(Scope.GROUP, "G1"));
+        assertThrows(RateLimitException.class,
+                () -> t.acquire(Scope.GROUP, "G1", Duration.ofMillis(50)));
+    }
+}

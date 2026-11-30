@@ -1,8 +1,12 @@
 package com.xuanji.qqbot.spring;
 
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -20,6 +24,7 @@ import java.util.Set;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "xuanji", name = "webhook.enable", havingValue = "true", matchIfMissing = true)
 public class XuanjiWebhookAutoConfiguration {
+    private static final Logger log = LoggerFactory.getLogger(XuanjiWebhookAutoConfiguration.class);
 
     /**
      * @param registry 多机器人注册表
@@ -55,6 +60,14 @@ public class XuanjiWebhookAutoConfiguration {
         ServletRegistrationBean<HttpServlet> reg = new ServletRegistrationBean<>(servlet);
         reg.setName("xuanjiWebhookServlet");
         reg.setUrlMappings(new ArrayList<>(paths));
+        if (paths.isEmpty()) {
+            log.warn("[xuanji][HOOK] 没有 webhook 机器人需要挂载回调路径");
+        } else {
+            SdkLog.of(log, LogDomain.HOOK, "xuanji")
+                    .field("回调路径", String.join(",", paths))
+                    .field("机器人数", registry.byMode("webhook").size())
+                    .info("挂载 webhook 回调");
+        }
         return reg;
     }
 }

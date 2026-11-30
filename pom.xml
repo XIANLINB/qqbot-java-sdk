@@ -6,7 +6,7 @@
 
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.0.1</version>
+    <version>1.1.0</version>
     <packaging>jar</packaging>
     <name>qqbot-java-sdk</name>
     <description>Lightweight Java SDK for QQ Bot OpenAPI (api-v2): WebSocket/Webhook events, C2C and group messages, rich media, group admin, menu/panel, with optional Spring Boot auto-configuration</description>
@@ -44,6 +44,8 @@
         <junit.version>5.11.4</junit.version>
         <bouncycastle.version>1.78.1</bouncycastle.version>
         <spring-boot.version>3.5.0</spring-boot.version>
+        <!-- Boot 4 健康检查适配类只用它编译（spring-boot-health 从 Boot 4 才开始存在） -->
+        <spring-boot4-health.version>4.0.10</spring-boot4-health.version>
         <!-- maven-gpg-plugin 从环境变量读取口令 -->
         <gpg.passphrase>${env.MAVEN_GPG_PASSPHRASE}</gpg.passphrase>
     </properties>
@@ -96,6 +98,27 @@
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Actuator 健康检查（可选）：业务工程引入 actuator 时自动生效 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-actuator</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Micrometer 指标（可选）：业务工程引入 micrometer 时自动生效 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Actuator 健康检查 Boot 4 分支（可选，仅编译用）：Boot 4 把健康接口搬到
+             org.springframework.boot.health.contributor，需要这个 jar 才能编译对应的适配类；
+             运行期由业务工程自己的 Boot 4 actuator 提供，Boot 3 工程不会加载它。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-health</artifactId>
+            <version>${spring-boot4-health.version}</version>
             <optional>true</optional>
         </dependency>
         <dependency>
@@ -202,7 +225,7 @@
             <plugin>
                 <groupId>org.sonatype.central</groupId>
                 <artifactId>central-publishing-maven-plugin</artifactId>
-                <version>0.6.0</version>
+                <version>0.8.0</version>
                 <extensions>true</extensions>
                 <configuration>
                     <publishingServerId>central</publishingServerId>

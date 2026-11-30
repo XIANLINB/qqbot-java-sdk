@@ -25,7 +25,9 @@ class ApiCallTest {
         @Override
         public Transport.RawResponse exchange(Transport.RawRequest request) {
             requests.add(request);
-            return responses.get(cursor.getAndIncrement());
+            // 重试时复用最后一个响应，避免测试假实现越界
+            int idx = Math.min(cursor.getAndIncrement(), responses.size() - 1);
+            return responses.get(Math.max(idx, 0));
         }
     }
 

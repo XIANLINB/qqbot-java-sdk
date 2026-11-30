@@ -15,6 +15,8 @@ public record GroupInfo(
         @JsonProperty("group_finger_memo") String groupFingerMemo,
         @JsonProperty("group_class_text") String groupClassText,
         @JsonProperty("group_tags") List<String> groupTags,
-        @JsonProperty("group_member_num") Integer groupMemberNum
+        @JsonProperty("group_member_num") Integer groupMemberNum,
+        /** 跨应用关联群 openid，绑定 3 方应用时才有值（2026-11-16 新增） */
+        @JsonProperty("union_group_openid") String unionGroupOpenid
 ) {
 }

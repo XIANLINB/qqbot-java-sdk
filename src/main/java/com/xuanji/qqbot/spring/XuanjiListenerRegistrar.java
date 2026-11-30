@@ -166,6 +166,12 @@ public class XuanjiListenerRegistrar
                     if (event == null || !binding.eventType().isInstance(event)) {
                         return;
                     }
+                    // 多个事件类型共用一个模型时（如频道 AT/MESSAGE/DIRECT_MESSAGE _CREATE、论坛 8 类），
+                    // 再按事件名筛一次；eventName / type 为 null 时不参与过滤
+                    if (event.type() != null && binding.eventName() != null
+                            && !binding.eventName().equals(event.type())) {
+                        return;
+                    }
                     if (requireAtBot && !isAtBot(event)) {
                         return;
                     }
@@ -181,7 +187,8 @@ public class XuanjiListenerRegistrar
             }
         }
 
-        String target = any ? "@AnyEvent" : binding.eventName();
+        String target = any ? "@AnyEvent"
+                : binding.eventName() != null ? binding.eventName() : binding.eventType().getSimpleName();
         String flags = (requireAtBot ? ",at=REQUIRED" : "") + (requireNotAtBot ? ",at=NOT" : "");
         String cmdInfo = commands.isEmpty() ? "" : ",cmd" + commands.size();
         String flagPart = flags.isEmpty() ? "" : flags;
@@ -191,6 +198,10 @@ public class XuanjiListenerRegistrar
     private static boolean isAtBot(Event event) {
         if (event instanceof com.xuanji.qqbot.event.GroupMessageCreate g) {
             return g.looksLikeAtBot();
+        }
+        if (event instanceof com.xuanji.qqbot.event.ChannelMessageEvent c) {
+            // 频道里 AT_MESSAGE_CREATE 本身就是「@机器人」，无需再解析 mentions
+            return com.xuanji.qqbot.event.EventType.AT_MESSAGE_CREATE.equals(c.type());
         }
         return event instanceof com.xuanji.qqbot.event.GroupAtMessageCreate;
     }

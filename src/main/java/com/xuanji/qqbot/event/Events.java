@@ -2,6 +2,8 @@ package com.xuanji.qqbot.event;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.xuanji.qqbot.json.Json;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,20 +25,39 @@ public final class Events {
     private static final Logger log = LoggerFactory.getLogger(Events.class);
 
     private final Executor executor;
+    private final Subscriptions subscriptions;
     private final List<Consumer<? super Event>> anyListeners = new CopyOnWriteArrayList<>();
     private final Map<String, List<Consumer<? super Event>>> byType = new ConcurrentHashMap<>();
     private final Map<Class<?>, List<Consumer<? super Event>>> byClass = new ConcurrentHashMap<>();
     private final EventDeduplicator deduplicator = new EventDeduplicator();
+    /** 事件拦截器链（按 order 升序） */
+    private final List<EventInterceptor> interceptors = new CopyOnWriteArrayList<>();
     /** 日志与事件来源标识，如 websocket/1905134745/落落 */
     private volatile String botTag = "";
     /** 是否打印原始报文（yml: xuanji.debug.raw-payload） */
-    private volatile boolean logRawPayload = false;
+    private volatile boolean logRawPayload = true;
 
     /**
      * @param executor 事件回调线程池；null 表示调用线程同步执行
      */
     public Events(Executor executor) {
+        this(executor, new Subscriptions());
+    }
+
+    /**
+     * @param executor      事件回调线程池；null 表示调用线程同步执行
+     * @param subscriptions 运行时订阅开关
+     */
+    public Events(Executor executor, Subscriptions subscriptions) {
         this.executor = executor;
+        this.subscriptions = subscriptions == null ? new Subscriptions() : subscriptions;
+    }
+
+    /**
+     * @return 运行时订阅开关
+     */
+    public Subscriptions subscriptions() {
+        return subscriptions;
     }
 
     /**
@@ -122,25 +143,140 @@ public final class Events {
         if (event == null) {
             return;
         }
-        Runnable task = () -> {
-            for (Consumer<? super Event> c : anyListeners) {
-                runSafely(c, event);
-            }
-            for (Consumer<? super Event> c : byType.getOrDefault(event.type(), List.of())) {
-                runSafely(c, event);
-            }
-            for (Map.Entry<Class<?>, List<Consumer<? super Event>>> e : byClass.entrySet()) {
-                if (e.getKey().isInstance(event)) {
-                    for (Consumer<? super Event> c : e.getValue()) {
-                        runSafely(c, event);
-                    }
-                }
-            }
-        };
+        Runnable task = () -> runChain(event);
         if (executor == null) {
             task.run();
-        } else {
+            return;
+        }
+        try {
             executor.execute(task);
+        } catch (RuntimeException e) {
+            // 线程池已满或已关闭：改在当前线程同步执行，保证事件不丢（代价是收包变慢）
+            SdkLog.of(log, LogDomain.IN, botTag)
+                    .field("事件", event.type())
+                    .field("异常", e.getClass().getSimpleName())
+                    .warn("事件排队失败", "改在当前线程执行，会造成收包变慢");
+            task.run();
+        }
+    }
+
+    /**
+     * 注册拦截器（按 {@link EventInterceptor#order()} 升序执行 before，逆序执行 after）。
+     *
+     * @param interceptor 拦截器
+     * @return this
+     */
+    public Events addInterceptor(EventInterceptor interceptor) {
+        if (interceptor != null) {
+            interceptors.add(interceptor);
+            interceptors.sort(java.util.Comparator.comparingInt(EventInterceptor::order));
+        }
+        return this;
+    }
+
+    /**
+     * @return 已注册拦截器（按 order 升序）
+     */
+    public List<EventInterceptor> interceptors() {
+        return List.copyOf(interceptors);
+    }
+
+    /** 执行「拦截器 before → 业务监听 → 拦截器 after」，全程带 MDC。 */
+    private void runChain(Event event) {
+        EventContext ctx = new EventContext(event);
+        putMdc(event);
+        boolean failed = true;
+        try {
+            for (EventInterceptor i : interceptors) {
+                try {
+                    i.before(ctx);
+                } catch (RuntimeException e) {
+                    log.error("[{}][IN] 拦截器 {} before 异常: {}", botTag, i.name(), e.toString());
+                }
+            }
+            if (ctx.interrupted()) {
+                if (log.isDebugEnabled()) {
+                    log.debug("[IN][{}][{}][被拦截器中断]", botTag, event.type());
+                }
+                failed = false;
+                return;
+            }
+            failed = false;
+            dispatchToListeners(event);
+        } catch (RuntimeException e) {
+            log.error("[{}][IN] 事件处理链异常 {}: {}", botTag, event.type(), e.toString(), e);
+            for (EventInterceptor i : reversed()) {
+                try {
+                    i.onError(ctx, e);
+                } catch (RuntimeException ignored) {
+                    // 拦截器自身的异常忽略
+                }
+            }
+        } finally {
+            for (EventInterceptor i : reversed()) {
+                try {
+                    i.after(ctx);
+                } catch (RuntimeException e) {
+                    log.error("[{}][IN] 拦截器 {} after 异常: {}", botTag, i.name(), e.toString());
+                }
+            }
+            clearMdc();
+            if (!failed && log.isDebugEnabled()) {
+                log.debug("[IN][{}][{}][链路耗时={}ms]", botTag, event.type(), ctx.elapsedMs());
+            }
+        }
+    }
+
+    private List<EventInterceptor> reversed() {
+        List<EventInterceptor> copy = new java.util.ArrayList<>(interceptors);
+        java.util.Collections.reverse(copy);
+        return copy;
+    }
+
+    private void putMdc(Event event) {
+        try {
+            org.slf4j.MDC.put("bot", botTag);
+            org.slf4j.MDC.put("event_type", String.valueOf(event.type()));
+            if (event.messageId() != null) {
+                org.slf4j.MDC.put("msg_id", event.messageId());
+            }
+            if (event.eventId() != null) {
+                org.slf4j.MDC.put("event_id", event.eventId());
+            }
+            if (event.groupOpenid() != null) {
+                org.slf4j.MDC.put("group_openid", event.groupOpenid());
+            }
+        } catch (RuntimeException ignored) {
+            // 没有 MDC 实现时忽略
+        }
+    }
+
+    private void clearMdc() {
+        try {
+            org.slf4j.MDC.remove("bot");
+            org.slf4j.MDC.remove("event_type");
+            org.slf4j.MDC.remove("msg_id");
+            org.slf4j.MDC.remove("event_id");
+            org.slf4j.MDC.remove("group_openid");
+        } catch (RuntimeException ignored) {
+            // 忽略
+        }
+    }
+
+    /** 依次执行 any / byType / byClass 监听，单个异常不影响其他。 */
+    private void dispatchToListeners(Event event) {
+        for (Consumer<? super Event> c : anyListeners) {
+            runSafely(c, event);
+        }
+        for (Consumer<? super Event> c : byType.getOrDefault(event.type(), List.of())) {
+            runSafely(c, event);
+        }
+        for (Map.Entry<Class<?>, List<Consumer<? super Event>>> e : byClass.entrySet()) {
+            if (e.getKey().isInstance(event)) {
+                for (Consumer<? super Event> c : e.getValue()) {
+                    runSafely(c, event);
+                }
+            }
         }
     }
 
@@ -167,14 +303,34 @@ public final class Events {
      * @param rawEnvelope 完整信封 JSON（可为 null）
      */
     public void dispatchEnvelope(String type, JsonNode d, String envelopeId, JsonNode rawEnvelope) {
+        try {
+            dispatchEnvelope0(type, d, envelopeId, rawEnvelope);
+        } catch (RuntimeException e) {
+            // 兜底：任何解析/分发异常都不能抛回收包线程，否则会断连或让 webhook 回 5xx
+            SdkLog.of(log, LogDomain.IN, botTag)
+                    .field("事件", type)
+                    .exception(e)
+                    .error("事件分发");
+        }
+    }
+
+    private void dispatchEnvelope0(String type, JsonNode d, String envelopeId, JsonNode rawEnvelope) {
         boolean isSession = EventType.READY.equals(type) || EventType.RESUMED.equals(type);
-        String rawSuffix = "";
+        String name = nameZh(type);
+        // 原始报文单独一行（不拼进业务行，避免超长）；受 xuanji.debug.raw-payload 控制
         if (logRawPayload && rawEnvelope != null && !isSession) {
-            rawSuffix = " [原始报文=" + compact(rawEnvelope) + "]";
+            log.info("[RAW][IN][{}][{}] {}", botTag, name == null ? type : name,
+                    SdkLog.rawJson(compact(rawEnvelope)));
+        }
+        // 本地订阅：已取消订阅的事件不再分发给业务（协议层是否推送由 intents 决定）
+        if (!subscriptions.shouldProcess(type)) {
+            if (log.isDebugEnabled()) {
+                log.debug("[IN][{}][{}][已取消订阅，跳过]", botTag, name == null ? type : name);
+            }
+            return;
         }
         Event event = parse(type, d, envelopeId);
 
-        String name = nameZh(type);
         StringBuilder kv = new StringBuilder();
         if (event != null) {
             appendKv(kv, "群ID", event.groupOpenid());
@@ -189,49 +345,31 @@ public final class Events {
         if (event == null) {
             if (name != null) {
                 // READY / RESUMED 等会话级
-                log.info("[IN][{}][{}]{}", botTag, name, rawSuffix);
+                log.info("[IN][{}][{}]", botTag, name);
             } else if (isChannelEventType(type)) {
-                log.info("[IN][{}][频道事件-未实现:{}]{}", botTag, type, rawSuffix);
+                log.info("[IN][{}][频道事件-未实现:{}]", botTag, type);
             } else if (type != null) {
-                log.info("[IN][{}][未知事件:{}]{}", botTag, type, rawSuffix);
+                log.info("[IN][{}][未知事件:{}]", botTag, type);
             }
             return;
         }
         if (deduplicator.isDuplicate(event)) {
-            log.info("[IN][{}][{}][重复丢弃]{}{}",
-                    botTag, name, kv, rawSuffix);
+            log.info("[IN][{}][{}][重复丢弃]{}", botTag, name, kv);
             return;
         }
-        log.info("[IN][{}][{}]{}{}{}", botTag, name, kv, typePreview(event), rawSuffix);
+        log.info("[IN][{}][{}]{}{}", botTag, name, kv, typePreview(event));
+        long start = System.nanoTime();
         dispatch(event);
+        SdkLog.of(log, LogDomain.IN, botTag)
+                .field("事件", name)
+                .field("消息ID", event.messageId())
+                .cost((System.nanoTime() - start) / 1_000_000L)
+                .debug("事件处理");
     }
 
-    /** 事件名 → 中文名。 */
+    /** 事件名 → 中文名（统一由 {@link EventCatalog} 提供，避免两处名称漂移）。 */
     private static String nameZh(String type) {
-        if (type == null) {
-            return null;
-        }
-        return switch (type) {
-            case EventType.READY -> "会话就绪";
-            case EventType.RESUMED -> "会话恢复";
-            case EventType.C2C_MESSAGE_CREATE -> "单聊消息";
-            case EventType.GROUP_AT_MESSAGE_CREATE -> "群聊艾特消息";
-            case EventType.GROUP_MESSAGE_CREATE -> "群聊全量消息";
-            case EventType.GROUP_ADD_ROBOT -> "机器人进群";
-            case EventType.GROUP_DEL_ROBOT -> "机器人退群";
-            case EventType.GROUP_MEMBER_ADD -> "群成员加入";
-            case EventType.GROUP_MEMBER_REMOVE -> "群成员移除";
-            case EventType.GROUP_MSG_RECEIVE -> "群推送开启";
-            case EventType.GROUP_MSG_REJECT -> "群推送关闭";
-            case EventType.FRIEND_ADD -> "添加好友";
-            case EventType.FRIEND_DEL -> "删除好友";
-            case EventType.C2C_MSG_RECEIVE -> "单聊推送开启";
-            case EventType.C2C_MSG_REJECT -> "单聊推送关闭";
-            case EventType.GROUP_JOIN_REQUEST -> "入群申请";
-            case EventType.SUBSCRIBE_MESSAGE_STATUS -> "订阅授权变更";
-            case EventType.INTERACTION_CREATE -> "互动事件";
-            default -> null;
-        };
+        return EventCatalog.nameZh(type);
     }
 
     /** 消息内容类型与预览，如 [文本][内容=你好]。 */
@@ -264,7 +402,7 @@ public final class Events {
         if (content == null || content.isBlank()) {
             return "[" + type + "]";
         }
-        String prev = content.length() > 50 ? content.substring(0, 50) + "…" : content;
+        String prev = content.length() > 50 ? content.substring(0, 50) + "..." : content;
         return "[" + type + "][内容=" + prev.replace("\n", "\\n") + "]";
     }
 
@@ -289,7 +427,9 @@ public final class Events {
         return type.startsWith("GUILD")
                 || type.startsWith("CHANNEL")
                 || type.startsWith("AT_MESSAGE")
+                || type.startsWith("DIRECT_MESSAGE")
                 || type.startsWith("PUBLIC_MESSAGE")
+                || type.startsWith("FORUM")
                 || type.contains("FORUM")
                 || type.contains("REACTION");
     }
@@ -340,6 +480,25 @@ public final class Events {
                         Json.mapper().treeToValue(d, SubscribeMessageStatus.class), envelopeId, type);
                 case EventType.INTERACTION_CREATE -> withEnvelope(
                         Json.mapper().treeToValue(d, InteractionCreate.class), envelopeId, type);
+                // ---- 频道域 ----
+                case EventType.AT_MESSAGE_CREATE, EventType.MESSAGE_CREATE,
+                     EventType.DIRECT_MESSAGE_CREATE -> channelMessage(d, envelopeId, type);
+                case EventType.MESSAGE_DELETE, EventType.DIRECT_MESSAGE_DELETE,
+                     EventType.PUBLIC_MESSAGE_DELETE ->
+                        channelMessageDelete(d, envelopeId, type);
+                case EventType.FORUM_THREAD_CREATE, EventType.FORUM_THREAD_UPDATE,
+                     EventType.FORUM_THREAD_DELETE, EventType.FORUM_POST_CREATE,
+                     EventType.FORUM_POST_DELETE, EventType.FORUM_REPLY_CREATE,
+                     EventType.FORUM_REPLY_DELETE, EventType.FORUM_PUBLISH_AUDIT_RESULT ->
+                        forumEvent(d, envelopeId, type);
+                // ---- 其余频道事件：生命周期 / 成员 / 表态 / 音频 / 审核，统一用通用模型 ----
+                case EventType.GUILD_CREATE, EventType.GUILD_UPDATE, EventType.GUILD_DELETE,
+                     EventType.CHANNEL_CREATE, EventType.CHANNEL_UPDATE, EventType.CHANNEL_DELETE,
+                     EventType.GUILD_MEMBER_ADD, EventType.GUILD_MEMBER_UPDATE, EventType.GUILD_MEMBER_REMOVE,
+                     EventType.MESSAGE_REACTION_ADD, EventType.MESSAGE_REACTION_REMOVE,
+                     EventType.AUDIO_START, EventType.AUDIO_FINISH, EventType.AUDIO_ON_MIC, EventType.AUDIO_OFF_MIC,
+                     EventType.MESSAGE_AUDIT_PASS, EventType.MESSAGE_AUDIT_REJECT ->
+                        channelRawEvent(d, envelopeId, type);
                 default -> null;
             };
             return event;
@@ -362,6 +521,260 @@ public final class Events {
      * @param type       事件名（仅用于日志）
      * @return 注入信封后的事件
      */
+    /**
+     * 频道消息事件（AT / MESSAGE / DIRECT_MESSAGE _CREATE 共用结构）手动组装：
+     * 事件类型来自信封 {@code t}，载荷 {@code d} 里没有，所以不能整棵反序列化。
+     *
+     * @param d          载荷
+     * @param envelopeId 信封 id
+     * @param type       事件类型
+     * @return 事件
+     */
+    private static Event channelMessage(JsonNode d, String envelopeId, String type) {
+        return new ChannelMessageEvent(type, envelopeId,
+                text(d, "id"), text(d, "channel_id"), text(d, "guild_id"), text(d, "content"),
+                Json.mapper().convertValue(d.get("author"), com.xuanji.qqbot.model.message.User.class),
+                text(d, "timestamp"),
+                d.hasNonNull("direct_message") ? d.get("direct_message").asBoolean() : null,
+                d.hasNonNull("mentions")
+                        ? Json.mapper().convertValue(d.get("mentions"),
+                        Json.mapper().getTypeFactory().constructCollectionType(
+                                java.util.List.class, com.xuanji.qqbot.model.message.User.class))
+                        : null);
+    }
+
+    private static Event channelMessageDelete(JsonNode d, String envelopeId, String type) {
+        return new ChannelMessageDelete(type, envelopeId,
+                text(d, "id"), text(d, "channel_id"), text(d, "guild_id"),
+                Json.mapper().convertValue(d.get("op_user"), com.xuanji.qqbot.model.message.User.class));
+    }
+
+    private static String text(JsonNode d, String field) {
+        JsonNode v = d == null ? null : d.get(field);
+        return v == null || v.isNull() ? null : v.asText();
+    }
+
+    /**
+     * 论坛事件：实测载荷把主题/帖子/回复分别放在 {@code thread_info / post_info / reply_info} 里，
+     * 作者在顶层 {@code author_id}，标题与正文是 QQ 富文本 JSON 字符串（{@code {"paragraphs":[...]}}）。
+     * 这里按「哪里取得到就取哪里」宽松解析，并保留原始报文。
+     *
+     * @param d          载荷
+     * @param envelopeId 信封 id
+     * @param type       事件类型
+     * @return 事件
+     */
+    private static Event forumEvent(JsonNode d, String envelopeId, String type) {
+        JsonNode thread = firstNode(d, "thread_info", "thread");
+        JsonNode post = firstNode(d, "post_info", "post");
+        JsonNode reply = firstNode(d, "reply_info", "reply");
+
+        String authorId = text(d, "author_id");
+        if (authorId == null) {
+            authorId = firstText(firstNode(d, "author"), "id");
+        }
+
+        String threadId = firstText(d, "thread_id");
+        if (threadId == null) {
+            threadId = firstText(thread, "thread_id", "id");
+        }
+        if (threadId == null) {
+            threadId = firstText(post, "thread_id");
+        }
+        String postId = firstText(d, "post_id");
+        if (postId == null) {
+            postId = firstText(post, "post_id", "id");
+        }
+        String replyId = firstText(d, "reply_id");
+        if (replyId == null) {
+            replyId = firstText(reply, "reply_id", "id");
+        }
+
+        String titleRaw = firstText(thread, "title");
+        if (titleRaw == null) {
+            titleRaw = firstText(post, "title");
+        }
+        JsonNode titleNode = thread != null && thread.has("title") ? thread.get("title")
+                : post != null ? post.get("title") : null;
+        JsonNode contentNode = reply != null && reply.has("content") ? reply.get("content")
+                : post != null && post.has("content") ? post.get("content")
+                : thread != null && thread.has("content") ? thread.get("content")
+                : d.get("content");
+        String contentRaw = firstText(reply, "content");
+        if (contentRaw == null) {
+            contentRaw = firstText(post, "content");
+        }
+        if (contentRaw == null) {
+            contentRaw = firstText(thread, "content");
+        }
+        if (contentRaw == null) {
+            contentRaw = firstText(d, "content");
+        }
+
+        String timestamp = firstText(d, "timestamp");
+        if (timestamp == null) {
+            timestamp = firstText(thread, "date_time");
+        }
+        if (timestamp == null) {
+            timestamp = firstText(post, "date_time");
+        }
+        if (timestamp == null) {
+            timestamp = firstText(reply, "date_time");
+        }
+
+        return new ForumEvent(type, envelopeId,
+                text(d, "guild_id"), text(d, "channel_id"), authorId,
+                threadId, postId, replyId,
+                richText(titleNode), richText(contentNode), timestamp, d, titleRaw, contentRaw);
+    }
+
+    /**
+     * 通用频道事件：只抽公共 id，其余交给 {@link ChannelRawEvent#raw()}。
+     *
+     * @param d          载荷
+     * @param envelopeId 信封 id
+     * @param type       事件类型
+     * @return 事件
+     */
+    private static Event channelRawEvent(JsonNode d, String envelopeId, String type) {
+        String userId = text(d, "user_id");
+        if (userId == null) {
+            userId = text(d, "op_user_id");
+        }
+        if (userId == null) {
+            userId = firstText(firstNode(d, "author"), "id");
+        }
+        if (userId == null) {
+            userId = firstText(firstNode(d, "user"), "id");
+        }
+        // GUILD_* 的 guild_id 在顶层 id 里；CHANNEL_* 的 channel_id 同理
+        String guildId = text(d, "guild_id");
+        if (guildId == null && type != null && type.startsWith("GUILD_")) {
+            guildId = text(d, "id");
+        }
+        String channelId = text(d, "channel_id");
+        if (channelId == null && type != null && type.startsWith("CHANNEL_")) {
+            channelId = text(d, "id");
+        }
+        return new ChannelRawEvent(type, envelopeId, guildId, channelId, userId,
+                firstText(firstNode(d, "target"), "id"), d);
+    }
+
+    private static JsonNode firstNode(JsonNode node, String... fields) {        if (node == null) {
+            return null;
+        }
+        for (String f : fields) {
+            JsonNode v = node.get(f);
+            if (v != null && v.isObject()) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 把论坛事件里的富文本内容转成纯文本，兼容两种形态：
+     * <ul>
+     *   <li>官方文档形态：数组 {@code [{"type":1,"text_info":{"text":"..."}},{"type":4,"emoji_info":{"id":109}}]}</li>
+     *   <li>实测形态：字符串化的 {@code {"paragraphs":[{"elems":[{"text":{"text":"..."}}]}]}}</li>
+     * </ul>
+     * 都不是时原样返回。
+     *
+     * @param node 内容节点
+     * @return 纯文本
+     */
+    static String richText(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isArray()) {
+            StringBuilder sb = new StringBuilder();
+            for (JsonNode e : node) {
+                sb.append(richElem(e));
+            }
+            return sb.toString();
+        }
+        String raw = node.asText();
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            return raw;
+        }
+        try {
+            JsonNode parsed = Json.mapper().readTree(trimmed);
+            JsonNode paragraphs = parsed.get("paragraphs");
+            if (paragraphs != null && paragraphs.isArray()) {
+                StringBuilder sb = new StringBuilder();
+                for (JsonNode p : paragraphs) {
+                    StringBuilder line = new StringBuilder();
+                    JsonNode elems = p.get("elems");
+                    if (elems != null) {
+                        for (JsonNode e : elems) {
+                            JsonNode t = e.path("text").path("text");
+                            if (!t.isMissingNode() && !t.isNull()) {
+                                line.append(t.asText());
+                            }
+                        }
+                    }
+                    if (line.length() > 0) {
+                        if (sb.length() > 0) {
+                            sb.append('\n');
+                        }
+                        sb.append(line);
+                    }
+                }
+                return sb.toString();
+            }
+            return richText(parsed);
+        } catch (Exception e) {
+            return raw;
+        }
+    }
+
+    /**
+     * 单个富文本元素转文本：type 1 文本 / 3 链接 / 4 表情 / 5 子频道提及。
+     *
+     * @param e 元素
+     * @return 文本片段
+     */
+    private static String richElem(JsonNode e) {
+        if (e == null || !e.isObject()) {
+            return e == null || e.isNull() ? "" : e.asText("");
+        }
+        JsonNode text = e.path("text_info").path("text");
+        if (!text.isMissingNode() && !text.isNull()) {
+            return text.asText();
+        }
+        JsonNode url = e.path("url_info").path("display_text");
+        if (!url.isMissingNode() && !url.isNull()) {
+            return url.asText();
+        }
+        JsonNode emoji = e.path("emoji_info").path("id");
+        if (!emoji.isMissingNode() && !emoji.isNull()) {
+            return emoji.asText();
+        }
+        JsonNode channel = e.path("channel_info").path("channel_name");
+        if (!channel.isMissingNode() && !channel.isNull()) {
+            return channel.asText();
+        }
+        return "";
+    }
+
+    private static String firstText(JsonNode node, String... fields) {
+        if (node == null) {
+            return null;
+        }
+        for (String f : fields) {
+            JsonNode v = node.get(f);
+            if (v != null && !v.isNull() && !v.asText().isBlank()) {
+                return v.asText();
+            }
+        }
+        return null;
+    }
+
     private static Event withEnvelope(Event e, String envelopeId, String type) {
         if (e == null || envelopeId == null) {
             return e;
@@ -400,11 +813,15 @@ public final class Events {
         }
     }
 
-    private static void runSafely(Consumer<? super Event> c, Event event) {
+    private void runSafely(Consumer<? super Event> c, Event event) {
         try {
             c.accept(event);
         } catch (Exception ex) {
-            log.error("事件处理失败 {}: {}", event.type(), ex.getMessage(), ex);
+            SdkLog.of(log, LogDomain.IN, botTag)
+                    .field("事件", event.type())
+                    .field("异常", ex.getClass().getSimpleName())
+                    .exception(ex)
+                    .error("事件处理");
         }
     }
 }

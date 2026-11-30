@@ -7,6 +7,8 @@ import com.xuanji.qqbot.exception.QqBotException;
 import com.xuanji.qqbot.exception.TransportException;
 import com.xuanji.qqbot.http.ApiCall;
 import com.xuanji.qqbot.http.Transport;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import com.xuanji.qqbot.model.media.FileInfo;
 import com.xuanji.qqbot.model.media.FileType;
 import com.xuanji.qqbot.model.media.Scope;
@@ -59,6 +61,8 @@ public final class MediaApi {
     private final ApiCall api;
     private final MediaSpec spec;
     private final HttpClient putClient;
+    /** 机器人标识（日志用），可 null */
+    private final Supplier<String> botTagSupplier;
 
     /**
      * @param api 已注入 token 的 OpenAPI 调用器
@@ -72,12 +76,26 @@ public final class MediaApi {
      * @param spec 富媒体上传配置：超时与重试
      */
     public MediaApi(ApiCall api, MediaSpec spec) {
+        this(api, spec, null);
+    }
+
+    /**
+     * @param api            已注入 token 的 OpenAPI 调用器
+     * @param spec           富媒体上传配置：超时与重试
+     * @param botTagSupplier 机器人标识（日志用），可为 null
+     */
+    public MediaApi(ApiCall api, MediaSpec spec, Supplier<String> botTagSupplier) {
         this.api = api;
         this.spec = spec == null ? MediaSpec.defaults() : spec;
+        this.botTagSupplier = botTagSupplier;
         this.putClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(this.spec.connectTimeout())
                 .build();
+    }
+
+    private String botTag() {
+        return botTagSupplier == null ? "" : String.valueOf(botTagSupplier.get());
     }
 
     /**
@@ -98,10 +116,17 @@ public final class MediaApi {
             } catch (TransportException e) {
                 last = e;
                 if (i < attempts - 1) {
-                    log.warn("[富媒体] {} 失败，进行第 {}/{} 次重试: {}", action, i + 1, attempts - 1, e.getMessage());
+                    SdkLog.of(log, LogDomain.MEDIA, botTag())
+                            .field("重试", (i + 1) + "/" + (attempts - 1))
+                            .exception(e)
+                            .warn(action);
                 }
             }
         }
+        SdkLog.of(log, LogDomain.MEDIA, botTag())
+                .field("尝试次数", attempts)
+                .exception(last)
+                .error(action);
         throw last;
     }
 
@@ -146,8 +171,19 @@ public final class MediaApi {
     // ---- Base64 本地上传 ----
 
     /**
-     * 以 Base64 上传本地字节。官方 files 接口支持 base64 字段（社区/扩展用法）。
-     * 注意：大文件请优先分片上传，避免请求体过大。
+     * 以本地字节上传（内部走官方分片上传）。
+     * <p>
+     * <b>注意</b>：早期版本这里直接给 files 接口传 {@code base64} 字段，实测平台<b>不接受</b>
+     * （返回 {@code 40093007 富媒体文件下载失败}），官方也只支持 {@code url} 与分片上传。
+     * 因此本方法保留签名、内部改为 {@link #uploadChunkedBytes(Scope, String, FileType, byte[], String)}：
+     * {@code upload_prepare → 分片 PUT → upload_part_finish → files 合并}。
+     *
+     * @param scope    场景
+     * @param openid   OpenID
+     * @param fileType file_type
+     * @param data     文件内容
+     * @param fileName 文件名
+     * @return 上传结果
      */
     public FileInfo uploadBase64(Scope scope, String openid, FileType fileType, byte[] data, String fileName) {
         Objects.requireNonNull(data, "data");
@@ -157,15 +193,7 @@ public final class MediaApi {
         if (data.length > HARD_LIMIT) {
             throw new IllegalArgumentException("文件超过 200MB 硬限制");
         }
-        String b64 = Base64.getEncoder().encodeToString(data);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("file_type", fileType.code());
-        body.put("base64", b64);
-        body.put("srv_send_msg", false);
-        if (fileName != null && !fileName.isBlank()) {
-            body.put("file_name", fileName);
-        }
-        return withRetry("Base64上传", () -> api.post(filesPath(scope, openid), body, FileInfo.class));
+        return uploadChunkedBytes(scope, openid, fileType, data, fileName);
     }
 
     /**
@@ -283,23 +311,28 @@ public final class MediaApi {
             throw new QqBotException("upload_prepare 未返回 upload_id");
         }
 
-        List<UploadPrepare.UploadPart> parts = prepare.parts() == null ? List.of() : prepare.parts();
+        List<UploadPrepare.UploadPart> parts = orderParts(
+                prepare.parts() == null ? List.of() : prepare.parts());
         int concurrency = prepare.uploadConfig() == null ? 1 : prepare.uploadConfig().concurrencyOrDefault();
         ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, concurrency));
         try {
             List<Future<?>> futures = new ArrayList<>();
-            for (UploadPrepare.UploadPart part : parts) {
+            for (int slot = 0; slot < parts.size(); slot++) {
+                final UploadPrepare.UploadPart part = parts.get(slot);
+                final int slotIndex = slot;
                 futures.add(pool.submit(() -> {
-                    int index = part.index() == null ? 0 : part.index();
                     long block = parseLongSafe(part.blockSize(), prepare.blockSizeBytes());
-                    int from = (int) (index * block);
+                    // 偏移按「第几块」算，不用平台返回的 index：平台 index 从 1 开始，按它算会整体错位一块
+                    int from = (int) Math.min((long) slotIndex * block, data.length);
                     int to = (int) Math.min(data.length, from + block);
-                    if (from >= data.length && index > 0) {
+                    if (from >= data.length) {
                         return null;
                     }
+                    // 回传平台时用它自己的 part_index（原值，不做 0/1 基换算）
+                    int partIndex = part.index() == null ? slotIndex + 1 : part.index();
                     byte[] slice = java.util.Arrays.copyOfRange(data, from, to);
                     putPresigned(part.presignedUrl(), slice);
-                    finishPart(scope, openid, prepare.uploadId(), index, slice.length, md5Hex(slice));
+                    finishPart(scope, openid, prepare.uploadId(), partIndex, slice.length, md5Hex(slice));
                     return null;
                 }));
             }
@@ -400,6 +433,25 @@ public final class MediaApi {
         } catch (NumberFormatException e) {
             return def;
         }
+    }
+
+    /**
+     * 按 {@code index} 升序排列分片，保证「列表第 i 块」与文件偏移一致。
+     * <p>
+     * 平台返回的 {@code index} 从 1 开始，且顺序不保证；偏移计算只依赖列表位置，
+     * 所以这里排序即可，不需要做 0/1 基换算。
+     *
+     * @param parts 平台返回的分片
+     * @return 排序后的分片
+     */
+    private static List<UploadPrepare.UploadPart> orderParts(List<UploadPrepare.UploadPart> parts) {
+        if (parts.size() <= 1) {
+            return parts;
+        }
+        List<UploadPrepare.UploadPart> sorted = new ArrayList<>(parts);
+        sorted.sort(java.util.Comparator.comparingInt(
+                p -> p.index() == null ? Integer.MAX_VALUE : p.index()));
+        return sorted;
     }
 
     static String md5Hex(byte[] data) {

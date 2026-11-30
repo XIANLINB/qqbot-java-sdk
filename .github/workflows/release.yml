@@ -1,0 +1,61 @@
+name: Release
+
+# 打 tag（如 v1.1.0）后自动签名并发布到 Maven Central，并创建 GitHub Release。
+# 需要的仓库 Secrets：
+#   GPG_PRIVATE_KEY        —— armored 私钥（gpg --armor --export-secret-keys <KEY_ID>）
+#   MAVEN_GPG_PASSPHRASE   —— 私钥口令
+#   CENTRAL_USERNAME       —— Central Portal token 用户名
+#   CENTRAL_PASSWORD       —— Central Portal token 口令
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+
+      - name: Import GPG key
+        run: |
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+
+      - name: Verify tag matches pom version
+        run: |
+          POM_VERSION=$(./mvnw -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout)
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          echo "pom=$POM_VERSION tag=$TAG_VERSION"
+          if [ "$POM_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::tag $TAG_VERSION 与 pom 版本 $POM_VERSION 不一致"
+            exit 1
+          fi
+
+      - name: Publish to Maven Central
+        run: ./mvnw -B -ntp clean deploy
+        env:
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            target/*.jar

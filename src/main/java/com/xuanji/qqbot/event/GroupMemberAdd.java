@@ -12,6 +12,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record GroupMemberAdd(
         @JsonProperty("group_openid") String groupOpenid,
+        /** 跨应用关联群 openid，绑定 3 方应用时才有值（2026-11-16 新增） */
+        @JsonProperty("union_group_openid") String unionGroupOpenid,
         @JsonProperty("member_openid") String memberOpenid,
         @JsonProperty("timestamp") Object timestamp,
         @JsonIgnore String eventEnvelopeId
