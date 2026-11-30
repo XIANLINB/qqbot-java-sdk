@@ -201,7 +201,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-gpg-plugin</artifactId>
-                <version>3.2.7</version>
+                <version>3.2.8</version>
                 <configuration>
                     <!-- 指定用于签名的 GPG 密钥（长 key id） -->
                     <keyname>797BEB17E74F015C3288FEAA51C2C4203DAD7050</keyname>
