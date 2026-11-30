@@ -67,7 +67,7 @@ jobs:
           cache: maven
       - name: Generate javadoc
         run: ./mvnw -B -ntp -DskipTests javadoc:javadoc
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: target/reports/apidocs
 
