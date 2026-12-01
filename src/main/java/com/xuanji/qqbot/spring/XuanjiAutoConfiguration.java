@@ -79,6 +79,17 @@ public class XuanjiAutoConfiguration {
                     ? com.xuanji.qqbot.event.Intents.allSupported()
                     : XuanjiWebsocketAutoConfiguration.resolveIntents(events);
 
+            // 启动期权限提示：官方只对 GUILDS / GUILD_MEMBERS / PUBLIC_GUILD_MESSAGES 默认开放，
+            // 其余事件位需要申请；带了无权限的位，网关会在鉴权阶段拒绝（close 4014）
+            java.util.List<String> needApply =
+                    com.xuanji.qqbot.event.Intents.needsApplication(intents);
+            if (!needApply.isEmpty()) {
+                log.warn("[xuanji] 机器人 {} 订阅了需申请权限的事件位 {}；"
+                                + "未获授权时网关会拒绝（close 4014）。"
+                                + "请在开放平台申请，或把 subscribe-all 改成 false、只列已授权的位",
+                        e.getName(), needApply);
+            }
+
             XuanjiProperties.Media m = props.getMedia();
             Bot.Builder builder = Bot.builder().appId(appId).appSecret(secret)
                     .media(new com.xuanji.qqbot.MediaSpec(

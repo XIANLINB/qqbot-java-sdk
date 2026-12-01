@@ -1,0 +1,19 @@
+{
+  "id": "08cc9a97fcf3a5b9d7e501109fe38688ccdfa35f380548b7f2b5d806",
+  "channel_id": "53637461796041119",
+  "guild_id": "16550417671725108556",
+  "content": "【自检】频道私信回复正常",
+  "timestamp": "2026-11-30T21:25:11+08:00",
+  "tts": false,
+  "mention_everyone": false,
+  "author": {
+    "id": "6771269244017454166",
+    "username": "清璃",
+    "avatar": "https://bot-resource-1251316161.file.myqcloud.com/avatar/c140caf7.jpg",
+    "bot": true
+  },
+  "pinned": false,
+  "type": 0,
+  "flags": 0,
+  "seq_in_channel": "5"
+}

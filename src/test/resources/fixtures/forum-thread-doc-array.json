@@ -1,0 +1,17 @@
+{
+  "guild_id": 47129941624960822,
+  "channel_id": 1661124,
+  "author_id": 144115218182563108,
+  "thread_info": {
+    "thread_id": "B_7c02cb615f8904001441152181825631080X60",
+    "title": [
+      {"type": 1, "text_info": {"text": "Test"}}
+    ],
+    "content": [
+      {"type": 1, "text_info": {"text": "tencent "}},
+      {"type": 3, "url_info": {"url": "https://apple.com", "display_text": "Apple"}},
+      {"type": 4, "emoji_info": {"id": 109, "type": "1"}}
+    ],
+    "date_time": "2021-12-30T15:17:34+08:00"
+  }
+}

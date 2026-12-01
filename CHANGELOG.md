@@ -2,6 +2,38 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.2.0-SNAPSHOT — 开发中
+
+围绕「平台契约漂移」与「可维护性」做的加固，均为增量改进，无破坏性变更。
+
+### 新增
+
+- **真实报文 fixture 测试库**：`src/test/resources/fixtures/` 存放真机抓到的平台原始响应
+  （分享链接两层结构、身份组包装、精华 message_ids、论坛富文本两种形态、分片 1 起始序号等），
+  `RealPayloadFixturesTest` 逐份校验解析结果。发现平台结构异常时把报文存进 fixtures 即可固化回归。
+- **响应宽松解析** `com.xuanji.qqbot.json.Jsons`：取数组剥包装、取文本跳空、取不到返回空不抛异常，
+  各处解析统一走这里，平台换包装结构不再 NPE。
+- **intents 权限前置校验**：`Intents.defaultOpen()` / `needsApplication()` / `maskDefaultOpen()`；
+  启动时若订阅了需申请的位（如 `GUILD_MESSAGES`、`FORUMS_EVENT`）给出 WARN 并列出位名。
+- **4014 自动降级**：Identify 被拒（无权限 intents）时自动裁剪为官方默认开放位
+  （`GUILDS` / `GUILD_MEMBERS` / `PUBLIC_GUILD_MESSAGES`）重连，只降一次并日志说明；
+  服务从「彻底连不上」变为「部分事件缺失但可运行」。
+- **统一发消息模型** `OutgoingMessage`：`text / markdown / media / ark / card / image / embed`
+  一套字段覆盖群聊 / 单聊 / 频道 / 频道私信，`bot.reply(event, OutgoingMessage)` 单入口。
+- **测试工具随主 jar 发布**（`com.xuanji.qqbot.test`）：
+  `FakeTransport`（记录型假传输，拦截含预签名直传 PUT 的全部 HTTP）与
+  `PayloadFixtures`（真实报文加载器），接入方不接真机器人即可写契约测试。
+
+### 变更
+
+- **`Bot` 拆分**：回复路由拆到 `com.xuanji.qqbot.reply.ReplyRouter`（含四域分流规则与单测），
+  连接生命周期拆到 `com.xuanji.qqbot.runtime.BotRuntime`；`Bot` 公开 API 保持不变（新增若干重载）。
+- **`ErrorCodes` 资源化**：错误码表从代码文本块搬到 `src/main/resources/qqbot-error-codes.txt`
+  （300 条，行数钉死断言），新增 `entries()` 便于导出与版本 diff。
+- **媒体直传走 `Transport`**：`MediaApi` / `MediaLibraryApi` 的预签名 PUT 不再自建 `HttpClient`，
+  与 OpenAPI 同通道；测试可统一拦截，`ApiCall` 新增 `transport()` 访问器。
+- **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`，`boot-compat` 改为硬门禁（原先允许失败）。
+
 ## 1.1.0 — 2026-11-30
 
 从「群聊能用」扩到「群聊 + 单聊 + 频道 + 论坛事件」全覆盖，并在真机上把每个能力域跑通了一遍。

@@ -86,11 +86,10 @@ public class Bot implements AutoCloseable {
     private int asyncPoolSize = 8;
     private final Executor ownedExecutor;
     private final MsgSeqAllocator seqAllocator = new MsgSeqAllocator();
-    private GatewaySupervisor supervisor;
-    /** 是否以 webhook 方式接入（由 Spring 层或调用方标记） */
-    private volatile boolean webhookMode;
-    /** 关闭后的最终连接快照，避免 close() 后状态丢成「未启动」 */
-    private volatile com.xuanji.qqbot.ws.ConnectionInfo finalInfo;
+    /** 被动回复路由（按事件所属域分流） */
+    private final com.xuanji.qqbot.reply.ReplyRouter replyRouter;
+    /** 连接内核：网关接入 / 状态 / 关闭 */
+    private final com.xuanji.qqbot.runtime.BotRuntime runtime;
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor) {
         this.options = options;
@@ -121,6 +120,8 @@ public class Bot implements AutoCloseable {
         this.joinApprovalApi = new JoinApprovalStrategyApi(apiCall);
         this.interactionApi = new com.xuanji.qqbot.api.InteractionApi(apiCall);
         this.gatewayApi = new GatewayApi(apiCall);
+        this.replyRouter = new com.xuanji.qqbot.reply.ReplyRouter(messageApi, channelApi, seqAllocator);
+        this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events);
     }
 
     /**
@@ -223,73 +224,18 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, PostMessage body) {
-        Objects.requireNonNull(event, "event");
-        Objects.requireNonNull(body, "body");
-        if (event instanceof com.xuanji.qqbot.event.ForumEvent) {
-            throw new UnsupportedOperationException(
-                    "论坛事件无法\"回复\"：官方只提供发表帖子接口，没有评论/回复接口。"
-                            + "要发新帖用 channel().createForumThread(channelId, title, content)；type=" + event.type());
-        }
-        String channelId = event.channelId();
-        if (channelId != null && !channelId.isBlank()) {
-            return replyChannel(event, body, channelId);
-        }
-        String msgId = event.messageId();
-        String eventId = event.eventId();
-        String groupOpenid = event.groupOpenid();
-        String userOpenid = event.userOpenid();
-
-        PostMessage out = body;
-        if (msgId != null && !msgId.isBlank()) {
-            int seq = seqAllocator.next(msgId);
-            out = out.reply(msgId, seq);
-        } else if (eventId != null && !eventId.isBlank()) {
-            out = out.replyByEvent(eventId);
-        }
-
-        if (groupOpenid != null && !groupOpenid.isBlank()) {
-            return messageApi.postGroup(groupOpenid, out);
-        }
-        if (userOpenid != null && !userOpenid.isBlank()) {
-            return messageApi.postC2c(userOpenid, out);
-        }
-        throw new IllegalArgumentException(
-                "事件无法确定回复目标：groupOpenid/userOpenid 均为空, type=" + event.type());
+        return replyRouter.reply(event, com.xuanji.qqbot.model.message.OutgoingMessage.of(body));
     }
 
     /**
-     * 频道域被动回复：频道消息走 {@code POST /channels/{id}/messages}，
-     * 频道私信走 {@code POST /dms/{guild_id}/messages}（平台没有 msg_seq 概念，只带 msg_id）。
+     * 被动回复统一消息体（同一入口覆盖群聊 / 单聊 / 频道 / 频道私信）。
      *
-     * @param event     频道事件
-     * @param body      消息体
-     * @param channelId 子频道 id
+     * @param event 事件
+     * @param msg   统一消息体
      * @return 发送结果
      */
-    private MessageIdResult replyChannel(Event event, PostMessage body, String channelId) {
-        String msgId = event.messageId();
-        String guildId = event.guildId();
-        boolean direct = event.type() != null && event.type().startsWith("DIRECT_MESSAGE");
-        if (body.media() != null) {
-            // 频道消息接口没有 msg_type/media 字段，富媒体只有 image(URL) 与 form-data 的 file_image
-            throw new UnsupportedOperationException(
-                    "频道域不支持 file_info 富媒体：用 channel().sendImage(channelId, 图片URL, msgId)，"
-                            + "或用 sendMessage(channelId, Map) 自行组织 image/embed/ark 字段；type=" + event.type());
-        }
-        String text = body.content();
-        if (body.markdown() != null && body.markdown().content() != null) {
-            text = body.markdown().content();
-        }
-        if (text == null) {
-            throw new IllegalArgumentException("频道域支持文本 / Markdown / 图片(URL) / Embed，当前消息体不在此列, type="
-                    + event.type());
-        }
-        if (direct && guildId != null && !guildId.isBlank()) {
-            var sent = channelApi.sendDmMessage(guildId, text, msgId);
-            return new MessageIdResult(sent == null ? null : sent.id(), null, null);
-        }
-        var sent = channelApi.sendText(channelId, text, msgId);
-        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+    public MessageIdResult reply(Event event, com.xuanji.qqbot.model.message.OutgoingMessage msg) {
+        return replyRouter.reply(event, msg);
     }
 
     /**
@@ -361,20 +307,7 @@ public class Bot implements AutoCloseable {
     public MessageIdResult replyEmbed(Event event, com.xuanji.qqbot.model.channel.Embed embed) {
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(embed, "embed");
-        String channelId = event.channelId();
-        if (channelId == null || channelId.isBlank()) {
-            throw new IllegalArgumentException(
-                    "replyEmbed 只支持频道域事件（单聊/群聊不支持 Embed），type=" + event.type());
-        }
-        String msgId = event.messageId();
-        String guildId = event.guildId();
-        boolean direct = event.type() != null && event.type().startsWith("DIRECT_MESSAGE");
-        if (direct && guildId != null && !guildId.isBlank()) {
-            var sent = channelApi.sendDmEmbed(guildId, embed, msgId);
-            return new MessageIdResult(sent == null ? null : sent.id(), null, null);
-        }
-        var sent = channelApi.sendEmbed(channelId, embed, msgId);
-        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+        return replyRouter.reply(event, com.xuanji.qqbot.model.message.OutgoingMessage.embed(embed));
     }
 
     /**
@@ -1274,19 +1207,7 @@ public class Bot implements AutoCloseable {
      * @return 网关守护
      */
     public GatewaySupervisor connectGateway(long intents, boolean failFast, int[] shard) {
-        if (supervisor != null) {
-            throw new IllegalStateException("网关已连接");
-        }
-        int[] effectiveShard = shard == null || shard.length != 2 ? new int[]{0, 1} : shard;
-        GatewaySupervisor sup = new GatewaySupervisor(gatewayApi, tokenSource::accessToken, intents, events,
-                effectiveShard, "websocket/" + options.credentials().appId(), options.connectListener());
-        if (failFast) {
-            sup.startAndAwait();
-        } else {
-            sup.startBackground();
-        }
-        this.supervisor = sup;
-        return sup;
+        return runtime.connect(intents, failFast, shard);
     }
 
     /**
@@ -1299,7 +1220,7 @@ public class Bot implements AutoCloseable {
      * @return 接入状态
      */
     public com.xuanji.qqbot.ws.ConnectState connectState() {
-        return connectionInfo().state();
+        return runtime.state();
     }
 
     /**
@@ -1308,17 +1229,7 @@ public class Bot implements AutoCloseable {
      * @return 快照（永不返回 null）
      */
     public com.xuanji.qqbot.ws.ConnectionInfo connectionInfo() {
-        GatewaySupervisor sup = supervisor;
-        if (sup != null) {
-            return sup.info();
-        }
-        com.xuanji.qqbot.ws.ConnectionInfo last = finalInfo;
-        if (last != null) {
-            return last;
-        }
-        return webhookMode
-                ? com.xuanji.qqbot.ws.ConnectionInfo.webhook()
-                : com.xuanji.qqbot.ws.ConnectionInfo.notStarted(com.xuanji.qqbot.ws.AccessMode.WEBSOCKET);
+        return runtime.info();
     }
 
     /**
@@ -1328,14 +1239,14 @@ public class Bot implements AutoCloseable {
      * 只是让状态查询能区分「webhook 正常」与「还没启动」。Spring 自动配置会自行调用。
      */
     public void markWebhookMode() {
-        this.webhookMode = true;
+        runtime.markWebhookMode();
     }
 
     /**
      * @return 是否标记为 webhook 接入
      */
     public boolean isWebhookMode() {
-        return webhookMode;
+        return runtime.isWebhookMode();
     }
 
     // ==================== 进阶：分组 API ====================
@@ -1438,15 +1349,7 @@ public class Bot implements AutoCloseable {
             }
             async = null;
         }
-        if (supervisor != null) {
-            try {
-                supervisor.close();
-            } catch (Exception ignored) {
-                // 忽略
-            }
-            finalInfo = supervisor.info();
-            supervisor = null;
-        }
+        runtime.shutdown();
         if (ownsTransport) {
             try {
                 transport.close();

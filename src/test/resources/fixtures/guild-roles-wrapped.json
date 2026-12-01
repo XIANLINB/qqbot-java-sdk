@@ -1,0 +1,9 @@
+{
+  "guild_id": "15858443518502423204",
+  "roles": [
+    {"id": "4", "name": "频道主", "color": 4294917938, "hoist": 1, "number": 1, "member_limit": 1},
+    {"id": "2", "name": "超级管理员", "color": 4294936110, "hoist": 1, "number": 2, "member_limit": 50},
+    {"id": "1", "name": "普通成员", "color": 4286151052, "hoist": 0, "number": 0, "member_limit": 1000}
+  ],
+  "role_num_limit": "100"
+}

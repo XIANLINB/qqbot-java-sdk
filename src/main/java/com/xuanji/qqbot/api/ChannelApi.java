@@ -508,12 +508,7 @@ public final class ChannelApi {
      */
     public List<String> pins(String channelId) {
         JsonNode node = api.get("/channels/" + enc(channelId) + "/pins", JsonNode.class);
-        JsonNode ids = node == null ? null : node.get("message_ids");
-        if (ids == null || !ids.isArray()) {
-            return List.of();
-        }
-        return Json.mapper().convertValue(ids,
-                Json.mapper().getTypeFactory().constructCollectionType(List.class, String.class));
+        return com.xuanji.qqbot.json.Jsons.listOf(node, String.class, "message_ids");
     }
 
     // ==================== 表情表态 ====================
@@ -812,40 +807,9 @@ public final class ChannelApi {
 
     private <T> List<T> list(String path, Class<T> type) {
         JsonNode node = api.get(path, JsonNode.class);
-        JsonNode arr = asArray(node);
-        if (arr == null) {
-            return List.of();
-        }
-        return Json.mapper().convertValue(arr,
-                Json.mapper().getTypeFactory().constructCollectionType(List.class, type));
-    }
-
-    /**
-     * 兼容「直接返回数组」与「包一层对象」两种响应。
-     * <p>
-     * 频道域接口不统一：{@code /guilds/{id}/channels} 直接给数组，
-     * {@code /guilds/{id}/roles} 给 {@code {"roles":[...]}}，精华消息给 {@code {"message_ids":[...]}}。
-     *
-     * @param node 原始响应
-     * @return 数组节点；不是数组也不是已知包装时返回 null
-     */
-    private static JsonNode asArray(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isArray()) {
-            return node;
-        }
-        if (node.isObject()) {
-            for (String key : new String[]{"data", "list", "items", "records",
-                    "roles", "members", "channels", "guilds", "users", "message_ids"}) {
-                JsonNode v = node.get(key);
-                if (v != null && v.isArray()) {
-                    return v;
-                }
-            }
-        }
-        return null;
+        return com.xuanji.qqbot.json.Jsons.listOf(node, type,
+                "data", "list", "items", "records", "roles", "members", "channels",
+                "guilds", "users", "message_ids");
     }
 
     private static Map<String, Object> map(Object... kv) {

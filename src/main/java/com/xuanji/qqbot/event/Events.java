@@ -660,16 +660,8 @@ public final class Events {
                 firstText(firstNode(d, "target"), "id"), d);
     }
 
-    private static JsonNode firstNode(JsonNode node, String... fields) {        if (node == null) {
-            return null;
-        }
-        for (String f : fields) {
-            JsonNode v = node.get(f);
-            if (v != null && v.isObject()) {
-                return v;
-            }
-        }
-        return null;
+    private static JsonNode firstNode(JsonNode node, String... fields) {
+        return com.xuanji.qqbot.json.Jsons.obj(node, fields);
     }
 
     /**
@@ -763,16 +755,7 @@ public final class Events {
     }
 
     private static String firstText(JsonNode node, String... fields) {
-        if (node == null) {
-            return null;
-        }
-        for (String f : fields) {
-            JsonNode v = node.get(f);
-            if (v != null && !v.isNull() && !v.asText().isBlank()) {
-                return v.asText();
-            }
-        }
-        return null;
+        return com.xuanji.qqbot.json.Jsons.text(node, fields);
     }
 
     private static Event withEnvelope(Event e, String envelopeId, String type) {

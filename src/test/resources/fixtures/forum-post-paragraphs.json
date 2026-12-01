@@ -1,0 +1,17 @@
+{
+  "op": 0,
+  "s": 7,
+  "t": "FORUM_POST_CREATE",
+  "id": "FORUM_POST_CREATE:141baa78-40dd-4449-a7f8-a5e4972fae3b",
+  "d": {
+    "author_id": "11254671736250490786",
+    "channel_id": "735171487",
+    "guild_id": "15858443518502423204",
+    "post_info": {
+      "content": "{\"paragraphs\":[{\"elems\":[{}],\"props\":{}},{\"elems\":[{\"text\":{\"text\":\" 你好\"},\"type\":1}],\"props\":{}}]}",
+      "date_time": "2026-11-30T20:47:39+08:00",
+      "post_id": "c_68700d6b55bd04001441152186777027130X60",
+      "thread_id": "B_446e0d6b990c0f001441152186777027130X60"
+    }
+  }
+}

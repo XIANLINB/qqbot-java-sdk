@@ -52,6 +52,13 @@ public final class ApiCall {
      * @param baseUri       OpenAPI 基址，默认 https://api.bot.qq.com
      * @param tokenSupplier 返回裸 access_token（不含 QQBot 前缀）
      */
+    /**
+     * @return 底层 HTTP 传输（预签名直传等非 OpenAPI 请求也走它，便于测试替身统一拦截）
+     */
+    public Transport transport() {
+        return transport;
+    }
+
     public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier) {
         this(transport, baseUri, tokenSupplier, null, null);
     }

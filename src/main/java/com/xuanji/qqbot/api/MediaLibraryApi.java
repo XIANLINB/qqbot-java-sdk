@@ -3,6 +3,7 @@ package com.xuanji.qqbot.api;
 import com.xuanji.qqbot.exception.QqBotException;
 import com.xuanji.qqbot.exception.TransportException;
 import com.xuanji.qqbot.http.ApiCall;
+import com.xuanji.qqbot.http.Transport;
 import com.xuanji.qqbot.log.LogDomain;
 import com.xuanji.qqbot.log.SdkLog;
 import com.xuanji.qqbot.model.media.MediaImagePage;
@@ -60,7 +61,6 @@ public final class MediaLibraryApi {
             "image/png", "image/jpeg", "image/gif", "image/webp");
 
     private final ApiCall api;
-    private final HttpClient putClient;
     private final Duration requestTimeout;
     /** 机器人标识（日志用），可 null */
     private final Supplier<String> botTagSupplier;
@@ -92,11 +92,6 @@ public final class MediaLibraryApi {
         this.api = api;
         this.requestTimeout = requestTimeout;
         this.botTagSupplier = botTagSupplier;
-        this.putClient = HttpClient.newBuilder()
-                .connectTimeout(connectTimeout)
-                .version(HttpClient.Version.HTTP_1_1)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
     }
 
     private String botTag() {
@@ -259,7 +254,7 @@ public final class MediaLibraryApi {
     /**
      * 预签名直传；返回 COS 的 ETag（去引号）作为 complete 的 md5。
      */
-    private String putBinary(String presignedUrl, String contentType, byte[] data) {
+        private String putBinary(String presignedUrl, String contentType, byte[] data) {
         if (presignedUrl == null || presignedUrl.isBlank()) {
             throw new QqBotException("presigned_url 为空，无法直传");
         }
@@ -267,39 +262,29 @@ public final class MediaLibraryApi {
                 .field("类型", contentType)
                 .field("大小", data.length + "B");
         long start = System.nanoTime();
-        HttpRequest req = HttpRequest.newBuilder(URI.create(presignedUrl))
-                .timeout(requestTimeout)
-                .header("Content-Type", contentType)
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
-                .build();
-        HttpResponse<Void> resp;
-        try {
-            resp = putClient.send(req, HttpResponse.BodyHandlers.discarding());
-        } catch (IOException e) {
-            TransportException ex = new TransportException("素材直传失败: " + e.getMessage(), e);
-            entry.cost(elapsedMs(start)).exception(ex).error("素材直传");
-            throw ex;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            TransportException ex = new TransportException("素材直传被中断");
+        // 直传走 Transport（与 OpenAPI 同一条通道），假传输即可离线拦截
+        Transport.RawResponse resp = api.transport().exchange(new Transport.RawRequest(
+                "PUT", URI.create(presignedUrl), java.util.Map.of("Content-Type", contentType), data));
+        if (resp == null) {
+            TransportException ex = new TransportException("素材直传无响应");
             entry.cost(elapsedMs(start)).exception(ex).error("素材直传");
             throw ex;
         }
-        if (resp.statusCode() >= 400) {
-            QqBotException ex = new QqBotException("素材直传失败 HTTP " + resp.statusCode()
+        if (resp.status() >= 400) {
+            QqBotException ex = new QqBotException("素材直传失败 HTTP " + resp.status()
                     + "（Content-Type 需与 prepare 声明完全一致）");
-            entry.http(resp.statusCode()).cost(elapsedMs(start)).exception(ex).error("素材直传");
+            entry.http(resp.status()).cost(elapsedMs(start)).exception(ex).error("素材直传");
             throw ex;
         }
-        String etag = resp.headers().firstValue("ETag").orElse(null);
-        entry.http(resp.statusCode()).cost(elapsedMs(start));
+        String etag = resp.header("ETag");
+        entry.http(resp.status()).cost(elapsedMs(start));
         if (etag == null) {
             // COS 未回 ETag 时用本地计算结果兜底（单段上传时两者等价）
             entry.unknown("素材直传", "未返回 ETag，改用本地 MD5");
             return MediaApi.md5Hex(data);
         }
-        entry.field("etag", etag.replace("\"", "").trim()).success("素材直传");
-        return etag.replace("\"", "").trim();
+        entry.field("etag", etag).success("素材直传");
+        return etag;
     }
 
     private static long elapsedMs(long startNanos) {

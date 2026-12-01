@@ -83,7 +83,8 @@ public final class Intents {
      * <b>注意</b>：官方只对 GUILDS、GUILD_MEMBERS、PUBLIC_GUILD_MESSAGES 默认开放权限，
      * 其余（尤其 GUILD_MESSAGES 私域消息、FORUMS_EVENT 论坛事件）需要先申请；
      * 若在 Identify 里带了无权限的位，网关会直接断开连接。
-     * 遇到这种情况请改用显式的 {@code events} / {@code intents} 列表。
+     * 遇到这种情况请改用显式的 {@code events} / {@code intents} 列表，
+     * 或依赖 {@link #needsApplication(long)} 做启动期提示。
      *
      * @return intents
      */
@@ -91,6 +92,36 @@ public final class Intents {
         return of(GUILDS, GUILD_MEMBERS, GUILD_MESSAGES, GUILD_MESSAGE_REACTIONS, DIRECT_MESSAGE,
                 GROUP_MEMBER_EVENT, GROUP_AND_C2C_EVENT, INTERACTION, MESSAGE_AUDIT,
                 FORUMS_EVENT, AUDIO_ACTION, PUBLIC_GUILD_MESSAGES);
+    }
+
+    /**
+     * 官方默认开放权限的事件位（无需申请即可订阅）。
+     *
+     * @return GUILDS | GUILD_MEMBERS | PUBLIC_GUILD_MESSAGES
+     */
+    public static long defaultOpen() {
+        return of(GUILDS, GUILD_MEMBERS, PUBLIC_GUILD_MESSAGES);
+    }
+
+    /**
+     * 找出需要额外申请权限的事件位（官方默认不开放的那些）。
+     *
+     * @param bits 事件位
+     * @return 需申请的位名称列表；空表示全部默认可用
+     */
+    public static java.util.List<String> needsApplication(long bits) {
+        long extra = bits & ~defaultOpen();
+        return extra == 0 ? java.util.List.of() : names(extra);
+    }
+
+    /**
+     * 把事件位裁剪成官方默认开放的子集（4014 降级用）。
+     *
+     * @param bits 原事件位
+     * @return 只保留无需申请的位
+     */
+    public static long maskDefaultOpen(long bits) {
+        return bits & defaultOpen();
     }
 
     /**

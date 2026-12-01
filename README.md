@@ -398,6 +398,44 @@ Markdown / 文本内可嵌入：
 - 事件回调默认运行在 SDK 线程池（`xuanji.event.pool-size`，默认 8，有界队列），慢 handler 不阻塞收包
 - access_token 自动刷新；刷新瞬时失败且旧 token 未真过期时继续复用
 
+## 响应解析约定
+
+平台文档与实际返回经常不一致，SDK 统一走 `com.xuanji.qqbot.json.Jsons` 做「宽松解析」，
+调用方不会因为平台换了包装结构而 NPE：
+
+| 规则 | 说明 |
+|------|------|
+| 取数组 | 节点本身是数组就用它；是对象就依次尝试 `data` / `list` / `roles` / `message_ids`…（剥一层包装） |
+| 取文本 | 依次尝试候选键，跳过空值 |
+| 取对象 | 只在候选键里找，找不到返回 null，不会把整个载荷当成子对象 |
+| 取不到 | 返回空列表 / null，绝不抛解析异常给调用方 |
+
+已知的结构差异都固化成了回归测试：`src/test/resources/fixtures/` 存放**真机抓到的原始响应**，
+`RealPayloadFixturesTest` 逐份校验解析结果（分享链接两层结构、身份组包装、精华消息 message_ids、
+论坛富文本两种形态、分片序号 1 起始…）。
+**发现新的平台结构异常时：把原始报文存进 fixtures/ 并补一条断言**，下次平台再改会在 CI 里炸出来。
+
+## 写你自己的契约测试
+
+`com.xuanji.qqbot.test` 包随主 jar 提供两件测试工具，接入方不用真实机器人就能回归：
+
+- **`FakeTransport`**：记录型假传输，拦截全部 HTTP（含预签名直传的 PUT），按路径返回预设响应；
+- **`PayloadFixtures`**：加载真实报文（classPath 或文件），SDK 仓库 `src/test/resources/fixtures/` 里有联调抓到的样本可直接拷贝。
+
+```java
+FakeTransport fake = new FakeTransport()
+        .withAccessToken()
+        .respond("/v2/groups/G1/messages", "{\"id\":\"M1\"}")
+        .respond("/v2/groups/G1/info", PayloadFixtures.read("/fixtures/group-info.json"));
+Bot bot = Bot.builder().appId("1").appSecret("s").transport(fake).build();
+
+bot.proactiveMsgGroup("G1", "hi");
+assertEquals("/v2/groups/G1/messages", fake.last().uri().getPath());
+```
+
+`fake.apiRequests()` 剔除 token 获取与直传 PUT，`fake.putRequests()` 单独看直传；
+`fake.clear()` 在断言之间清记录。真实报文回归的做法见 `RealPayloadFixturesTest`。
+
 ## 开发者指引
 
 | 你是谁 | 建议路线 |

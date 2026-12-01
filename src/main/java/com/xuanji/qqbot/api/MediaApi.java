@@ -60,7 +60,6 @@ public final class MediaApi {
 
     private final ApiCall api;
     private final MediaSpec spec;
-    private final HttpClient putClient;
     /** 机器人标识（日志用），可 null */
     private final Supplier<String> botTagSupplier;
 
@@ -88,10 +87,6 @@ public final class MediaApi {
         this.api = api;
         this.spec = spec == null ? MediaSpec.defaults() : spec;
         this.botTagSupplier = botTagSupplier;
-        this.putClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(this.spec.connectTimeout())
-                .build();
     }
 
     private String botTag() {
@@ -367,28 +362,22 @@ public final class MediaApi {
         withRetry("分片完成", () -> api.post(uploadPartFinishPath(scope, openid), body, Object.class));
     }
 
-    private void putPresigned(String url, byte[] data) {
+        private void putPresigned(String url, byte[] data) {
         if (url == null || url.isBlank()) {
             throw new QqBotException("分片 presigned_url 为空");
         }
         withRetry("分片直传", () -> {
-            try {
-                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                        .timeout(spec.requestTimeout())
-                        .header("Content-Type", "application/octet-stream")
-                        .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
-                        .build();
-                HttpResponse<Void> resp = putClient.send(req, HttpResponse.BodyHandlers.discarding());
-                if (resp.statusCode() >= 400) {
-                    throw new QqBotException("分片 PUT 失败 HTTP " + resp.statusCode());
-                }
-                return Boolean.TRUE;
-            } catch (IOException e) {
-                throw new TransportException("分片 PUT 失败", e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new TransportException("分片 PUT 被中断");
+            // 直传也走 Transport：假传输就能离线拦截 PUT，不必起本地 HTTP 服务器
+            Transport.RawResponse resp = api.transport().exchange(new Transport.RawRequest(
+                    "PUT", URI.create(url),
+                    java.util.Map.of("Content-Type", "application/octet-stream"), data));
+            if (resp == null) {
+                throw new TransportException("分片 PUT 无响应");
             }
+            if (resp.status() >= 400) {
+                throw new QqBotException("分片 PUT 失败 HTTP " + resp.status());
+            }
+            return Boolean.TRUE;
         });
     }
 

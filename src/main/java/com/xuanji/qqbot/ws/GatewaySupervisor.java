@@ -35,7 +35,7 @@ public final class GatewaySupervisor implements AutoCloseable {
 
     private final GatewayApi gatewayApi;
     private final Supplier<String> tokenSupplier;
-    private final long intents;
+    private volatile long intents;
     private final Events events;
     private final int[] shard;
     /** 日志标识基底：websocket/appId */
@@ -46,6 +46,9 @@ public final class GatewaySupervisor implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final AtomicInteger attempt = new AtomicInteger(0);
+    /** 4014 自动降级过一次，避免反复降级/重连 */
+    private final java.util.concurrent.atomic.AtomicBoolean degraded =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     /** 是否已发起过建连（区分 NOT_STARTED 与 CONNECTING） */
     private volatile boolean started;
     /** 是否成功连上过（区分「首连重试」CONNECTING 与「断线重连」RECONNECTING） */
@@ -241,6 +244,24 @@ public final class GatewaySupervisor implements AutoCloseable {
         lastCloseCode = d.closeCode();
         if (connectListener != null) {
             connectListener.onDisconnected(d.reason(), d.closeCode());
+        }
+        if (d.closeCode() == 4014 && !degraded.get()) {
+            long sanitized = com.xuanji.qqbot.event.Intents.maskDefaultOpen(intents);
+            if (sanitized != 0 && sanitized != intents) {
+                degraded.set(true);
+                intents = sanitized;
+                SdkLog.of(log, LogDomain.WS, botTagBase)
+                        .field("close", 4014)
+                        .field("降级为", com.xuanji.qqbot.event.Intents.names(sanitized).toString())
+                        .errCode(4014, null, "Identify 被拒：带了无权限的 intents。"
+                                + "已自动降级为官方默认开放的位（"
+                                + com.xuanji.qqbot.event.Intents.names(sanitized)
+                                + "）重新连接；要恢复完整事件请先在开放平台申请对应权限")
+                        .warn("网关连接");
+                session.set(new GatewayConnection.SessionState(null, -1));
+                scheduleReconnect();
+                return;
+            }
         }
         Action action = decide(d.closeCode());
         if (action == Action.STOP) {
