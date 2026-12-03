@@ -26,7 +26,23 @@ jobs:
           java-version: ${{ matrix.java }}
           cache: maven
       - name: Verify
-        run: ./mvnw -B -ntp -Dgpg.skip=true verify
+        run: ./mvnw -B -ntp -Dgpg.skip=true -Pcoverage,quality,sbom verify
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-jdk${{ matrix.java }}
+          path: target/site/jacoco/
+          if-no-files-found: ignore
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-jdk${{ matrix.java }}
+          path: target/bom.json
+          if-no-files-found: ignore
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4
@@ -53,6 +69,18 @@ jobs:
           cache: maven
       - name: Test with Spring Boot ${{ matrix.boot }}
         run: ./mvnw -B -ntp -Dgpg.skip=true test -Dspring-boot.version=${{ matrix.boot }}
+
+  # PR 供应链门禁：拒绝已知高危依赖
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
 
   javadoc:
     name: Javadoc

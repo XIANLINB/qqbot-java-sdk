@@ -59,6 +59,8 @@
   日常 `verify`/CI 不再需要私钥；发布命令改为 `./mvnw -Prelease clean deploy`。
 - 固定 Boot 3 actuator 编译版本，Boot 4 用 `spring-boot-health`，修复 Boot 4 矩阵编译失败。
 - CI 增加 `-Dgpg.skip=true`，Boot 兼容矩阵仍为 3.5.0 / 4.0.10。
+- CI 增加 `coverage`（JaCoCo）、`quality`（Enforcer）与 `sbom`（CycloneDX）profile，
+  以及 PR dependency-review；默认本地构建不受影响。
 
 ### 新增
 

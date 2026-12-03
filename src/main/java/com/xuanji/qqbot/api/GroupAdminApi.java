@@ -11,6 +11,8 @@ import com.xuanji.qqbot.model.group.GroupBotState;
 import com.xuanji.qqbot.model.group.GroupInfo;
 import com.xuanji.qqbot.model.group.RestrictChatSetting;
 import com.xuanji.qqbot.model.group.SetMemberMuteState;
+import com.xuanji.qqbot.util.Page;
+import com.xuanji.qqbot.util.PageIterator;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +64,19 @@ public final class GroupAdminApi {
             path += "?cursor=" + ApiCall.pathEncode(cursor);
         }
         return api.get(path, GroupMemberPage.class);
+    }
+
+    /**
+     * 自动翻页遍历群成员，调用方无需关心 cursor。
+     *
+     * @param groupOpenid 群 OpenID
+     * @return 可迭代成员
+     */
+    public Iterable<GroupMember> memberPages(String groupOpenid) {
+        return new PageIterator<>(cursor -> {
+            GroupMemberPage page = listMembers(groupOpenid, cursor);
+            return new Page<>(page.members(), page.nextCursor(), page.hasMore());
+        });
     }
 
     /**
@@ -120,6 +135,21 @@ public final class GroupAdminApi {
             path.append(first ? '?' : '&').append("limit=").append(limit);
         }
         return api.get(path.toString(), BlacklistPage.class);
+    }
+
+    /**
+     * 自动翻页遍历群黑名单。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param limit       每页条数，可 null
+     * @return 可迭代黑名单用户
+     */
+    public Iterable<BlacklistPage.BlacklistUser> blacklistPages(String groupOpenid, Integer limit) {
+        return new PageIterator<>(cursor -> {
+            BlacklistPage page = listBlacklist(groupOpenid, cursor, limit);
+            boolean more = page.nextCursor() != null && !page.nextCursor().isBlank();
+            return new Page<>(page.users(), page.nextCursor(), more);
+        });
     }
 
     /**
@@ -260,6 +290,21 @@ public final class GroupAdminApi {
             path.append(first ? '?' : '&').append("limit=").append(limit);
         }
         return api.get(path.toString(), JoinRequestPage.class);
+    }
+
+    /**
+     * 自动翻页遍历入群申请。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param limit       每页条数，可 null
+     * @return 可迭代申请
+     */
+    public Iterable<JoinRequestPage.JoinRequest> joinRequestPages(String groupOpenid, Integer limit) {
+        return new PageIterator<>(cursor -> {
+            JoinRequestPage page = listJoinRequests(groupOpenid, cursor, limit);
+            boolean more = page.nextCursor() != null && !page.nextCursor().isBlank();
+            return new Page<>(page.list(), page.nextCursor(), more);
+        });
     }
 
     /**
