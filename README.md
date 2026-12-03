@@ -16,7 +16,7 @@
 
 - **只依赖 3 个库**（Jackson、slf4j、BouncyCastle），Spring 相关全部 `optional`，纯 Java 工程也能直接用
 - **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、20 类事件
-- **排错不用猜**：内置 296 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
+- **排错不用猜**：内置 300 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
 - **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
 
 ## 目录
@@ -42,7 +42,7 @@
 | 依赖 | 版本 |
 |------|------|
 | JDK | 17+ |
-| Spring Boot | 3.x / 4.x（CI 覆盖 3.4 / 3.5 / 4.0） |
+| Spring Boot | 3.x / 4.x（CI 硬门禁 3.5.0 / 4.0.10；Boot 4 健康检查用独立适配类，spring-boot-health 以 provided 引入仅编译期） |
 | Maven | 3.8+ |
 
 ```xml
@@ -215,7 +215,7 @@ public void onNoAt(GroupMessageCreate msg) {
 | 事件 | ✅ | 20 类事件 + 目录 + 运行时订阅 |
 | WebSocket | ✅ | 心跳、Resume、分片、close code 决策、状态快照 |
 | Webhook | ✅ | Ed25519 验签、op=13、op=12 ACK |
-| 错误码 | ✅ | 296 条 + 中文建议 + 异常分型 |
+| 错误码 | ✅ | 300 条 + 中文建议 + 异常分型 |
 | **频道域**（guild/channel） | ✅ 新增 | 频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频，见 `bot.channel()` |
 
 ## 事件与订阅
@@ -387,7 +387,7 @@ Markdown / 文本内可嵌入：
 
 ## 可靠性说明
 
-- **错误码可查**：`ApiException` 带 `errCode / traceId / httpStatus / detail`，可用 `category()`、`hint()`、`describe()` 拿分类与中文建议；内置 296 条
+- **错误码可查**：`ApiException` 带 `errCode / traceId / httpStatus / detail`，可用 `category()`、`hint()`、`describe()` 拿分类与中文建议；内置 300 条
 - **异常按动作分型**：`RateLimitException`（退避）、`AuthException`（凭据）、`PermissionException`（权限，含 `requiredRole()`）、`MessageStateException`（过期/超次/去重/已撤回）、`MediaException`，全部继承 `ApiException`
 - **日志统一格式**：`[bot][域] 动作 结局 [字段][err_code][http][cost]`，域含 `BOOT/AUTH/WS/HOOK/IN/OUT/MEDIA/ACT/SLOW`
 - **结构化日志可选**：`SdkLog.setSink(...)` 或 `Bot.builder().logSink(...)`，实现须非阻塞

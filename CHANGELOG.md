@@ -2,7 +2,7 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## 1.2.0-SNAPSHOT — 开发中
+## 1.1.1 — 2026-11-30
 
 围绕「平台契约漂移」与「可维护性」做的加固，均为增量改进，无破坏性变更。
 
@@ -33,6 +33,14 @@
 - **媒体直传走 `Transport`**：`MediaApi` / `MediaLibraryApi` 的预签名 PUT 不再自建 `HttpClient`，
   与 OpenAPI 同通道；测试可统一拦截，`ApiCall` 新增 `transport()` 访问器。
 - **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`，`boot-compat` 改为硬门禁（原先允许失败）。
+
+### 测试与文档
+
+- **补齐测试缺口**：`WebhookCodecTest`（8 条：地址验证 op=13、Ed25519 验签与篡改/过期拒绝、
+  事件分发到总线、信封 id 透传、ACK 形状）与 `MsgSeqAllocatorTest`（4 条：按 msg_id 自增、
+  并发下序号 1..N 连续无重复）——webhook 分发与被动回复序号是两条线上故障高发链路，此前无测试。
+- **README 修正**：错误码条目数 296 → 300；Spring Boot 支持矩阵与 CI 实际矩阵
+  （3.5.0 / 4.0.10，硬门禁）对齐；补 Boot 4 健康检查适配的 provided 依赖说明。
 
 ## 1.1.0 — 2026-11-30
 
