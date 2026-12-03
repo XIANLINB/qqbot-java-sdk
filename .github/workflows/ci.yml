@@ -30,14 +30,14 @@ jobs:
 
       - name: Upload SBOM
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-jdk${{ matrix.java }}
           path: target/bom.json
           if-no-files-found: ignore
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-jdk${{ matrix.java }}
           path: target/surefire-reports/
@@ -58,7 +58,7 @@ jobs:
         run: ./mvnw -B -ntp -Dgpg.skip=true -Pcoverage test
       - name: Upload coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jacoco-jdk17
           path: target/site/jacoco/
