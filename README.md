@@ -11,7 +11,7 @@
 
 `Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT`
 
-**QQ官方机器人开发交流群：[1019955788](https://qm.qq.com/q/1019955788)**
+**QQ官方机器人开发交流群：[1019955788](https://qm.qq.com/q/2ERc6bVTNS)**
 
 </div>
 
