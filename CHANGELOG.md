@@ -93,6 +93,14 @@
 - **扩展点**：`DedupStore`（跨实例事件去重）、`MsgSeqStore`（跨实例 msg_seq）、
   `ProactiveQuotaStore`（跨实例主动配额）、`Page` / `PageIterator`（统一分页，
   已接线群成员/黑名单/入群申请）、`model.id` 强类型 ID。
+- **场景门面**：`bot.groups()` / `bot.c2c()` / `bot.channels()` 直接提供 `send` / `reply`；
+  群场景新增 `muteMembers` / `muteMentioned` / `unmuteMembers` / `kickMembers` / `kickMentioned`。
+- **QuickStart**：`Bot.start(appId, secret).onC2c(...).onGroupAt(...).await()`，
+  纯 Java 五到八行即可运行，自动保持进程与优雅退出。
+- **类型安全监听**：`Events.onC2cMessageCreate` / `onGroupAtMessageCreate` / `onGroupMessageCreate`。
+- **注解简化**：`@Xuanji` 已含 `@Component`；`@Command` 默认 EXACT；正则启动期校验。
+- **GitHub 协作**：新增 CONTRIBUTING、SECURITY、CODE_OF_CONDUCT、Issue/PR 模板与
+  `docs/guide/12-GitHub协作与赞助.md`。
 - **能力门面继续下沉**：回复、被动/主动消息、流式、输入中、富媒体已迁移到 `Messaging` / `MediaActions`；
   门面不再依赖 `Bot`，`Bot` 旧动作方法标记 `@Deprecated(forRemoval = true)` 并保留兼容委托。
 - **事件解码注册表**：`Events.parse` 的巨型 switch 改为 `EventDecoder` 注册表，插件可 `Events.register(...)`。
@@ -105,7 +113,7 @@
 
 ### 测试与文档
 
-- 测试增至 **242 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+- 测试增至 **246 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
   TokenSource 刷新失败单飞、去重跨类型/外部存储、频道 Markdown、Builder executor、MsgSeq 有界、
   非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
   readiness 状态映射、Bot 级日志配置、分页迭代器、Webhook 重放拒绝等用例。

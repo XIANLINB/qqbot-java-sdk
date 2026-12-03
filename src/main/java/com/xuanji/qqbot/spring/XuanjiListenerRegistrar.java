@@ -141,6 +141,7 @@ public class XuanjiListenerRegistrar
             }
         }
         List<Command> commands = XuanjiEventBindings.commands(method);
+        XuanjiEventBindings.validateCommands(commands);
         boolean requireAtBot = commands.stream().anyMatch(c -> c.at() == At.REQUIRED);
         boolean requireNotAtBot = commands.stream().anyMatch(c -> c.at() == At.NOT);
         if (requireAtBot && requireNotAtBot) {

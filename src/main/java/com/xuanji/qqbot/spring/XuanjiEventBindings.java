@@ -116,8 +116,30 @@ final class XuanjiEventBindings {
      *
      * @return true 表示应触发
      */
-    static boolean matchesCommands(List<Command> commands, String content) {
-        if (commands.isEmpty()) {
+    /**
+     * 启动期校验 {@code @Command} 正则，避免第一条消息才报错。
+     *
+     * @param commands 命令注解
+     */
+    static void validateCommands(List<Command> commands) {
+        for (Command c : commands) {
+            if (c.type() == CommandMatchType.REGEX) {
+                if (c.value() == null || c.value().isEmpty()) {
+                    throw new IllegalStateException("@Command REGEX 的 value 不能为空");
+                }
+                int flags = c.ignoreCase()
+                        ? java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
+                        : 0;
+                try {
+                    java.util.regex.Pattern.compile(c.value(), flags);
+                } catch (java.util.regex.PatternSyntaxException e) {
+                    throw new IllegalStateException("非法的 @Command 正则: " + c.value(), e);
+                }
+            }
+        }
+    }
+
+    static boolean matchesCommands(List<Command> commands, String content) {        if (commands.isEmpty()) {
             return true;
         }
         String raw = content == null ? "" : content;

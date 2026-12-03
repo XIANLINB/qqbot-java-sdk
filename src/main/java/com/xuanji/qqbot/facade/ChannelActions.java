@@ -32,6 +32,24 @@ public final class ChannelActions {
     }
 
     /**
+     * @param event 频道事件
+     * @param text  文本
+     * @return 发送结果
+     */
+    public MessageIdResult reply(Event event, String text) {
+        return replyRouter.reply(event, OutgoingMessage.text(text));
+    }
+
+    /**
+     * @param channelId 子频道 ID
+     * @param content   文本
+     * @return 发送结果
+     */
+    public MessageIdResult sendText(String channelId, String content) {
+        return sendText(channelId, content, null);
+    }
+
+    /**
      * @param channelId 子频道 ID
      * @param content   文本
      * @param msgId     被动消息 ID，可 null
@@ -53,6 +71,15 @@ public final class ChannelActions {
         var sent = channelApi.sendMarkdown(channelId, markdown, msgId);
         return new MessageIdResult(sent == null ? null : sent.id(),
                 sent == null ? null : sent.timestamp(), null);
+    }
+
+    /**
+     * @param channelId 子频道 ID
+     * @param markdown  Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult sendMarkdown(String channelId, String markdown) {
+        return sendMarkdown(channelId, markdown, null);
     }
 
     /**

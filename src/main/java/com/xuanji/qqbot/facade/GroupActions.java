@@ -1,22 +1,213 @@
 package com.xuanji.qqbot.facade;
 
 import com.xuanji.qqbot.api.GroupAdminApi;
+import com.xuanji.qqbot.api.MessageApi;
+import com.xuanji.qqbot.event.Event;
+import com.xuanji.qqbot.event.GroupMessageCreate;
+import com.xuanji.qqbot.model.group.BatchRemoveMembersResult;
+import com.xuanji.qqbot.model.group.SetMemberMuteState;
+import com.xuanji.qqbot.model.message.MessageIdResult;
+import com.xuanji.qqbot.model.message.OutgoingMessage;
+import com.xuanji.qqbot.model.message.User;
+import com.xuanji.qqbot.reply.ReplyRouter;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 /**
- * 群管理能力门面。方法较多时通过 {@link #api()} 取底层 API。
+ * 群聊场景门面：发消息、禁言、踢人、群管理 API。
  */
 public final class GroupActions {
+    private final MessageApi messageApi;
+    private final ReplyRouter replyRouter;
     private final GroupAdminApi groupAdminApi;
 
     /**
+     * @param messageApi    消息 API
+     * @param replyRouter   被动回复路由器
      * @param groupAdminApi 群管理 API
      */
-    public GroupActions(GroupAdminApi groupAdminApi) {
+    public GroupActions(MessageApi messageApi, ReplyRouter replyRouter, GroupAdminApi groupAdminApi) {
+        this.messageApi = messageApi;
+        this.replyRouter = replyRouter;
         this.groupAdminApi = groupAdminApi;
     }
 
+    // ---- 消息 ----
+
     /**
-     * @return 群管理 API（成员/禁言/黑名单/入群审批等）
+     * 被动回复（自动 msg_id + msg_seq）。
+     *
+     * @param event 群事件
+     * @param text  文本
+     * @return 发送结果
+     */
+    public MessageIdResult reply(Event event, String text) {
+        return replyRouter.reply(event, OutgoingMessage.text(text));
+    }
+
+    /**
+     * @param event 群事件
+     * @param msg   统一消息体
+     * @return 发送结果
+     */
+    public MessageIdResult reply(Event event, OutgoingMessage msg) {
+        return replyRouter.reply(event, msg);
+    }
+
+    /**
+     * 主动发送文本。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param text        文本
+     * @return 发送结果
+     */
+    public MessageIdResult send(String groupOpenid, String text) {
+        return send(groupOpenid, OutgoingMessage.text(text));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msg         统一消息体
+     * @return 发送结果
+     */
+    public MessageIdResult send(String groupOpenid, OutgoingMessage msg) {
+        return messageApi.postGroup(groupOpenid, msg.post());
+    }
+
+    /**
+     * 主动发送别名，便于旧代码迁移。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param text        文本
+     * @return 发送结果
+     */
+    public MessageIdResult sendMsg(String groupOpenid, String text) {
+        return send(groupOpenid, text);
+    }
+
+    /**
+     * 被动回复别名。
+     *
+     * @param event 群事件
+     * @param text  文本
+     * @return 发送结果
+     */
+    public MessageIdResult sendMsg(Event event, String text) {
+        return reply(event, text);
+    }
+
+    // ---- 禁言 / 踢人 ----
+
+    /**
+     * 批量禁言（从当前时刻起算，最长 30 天）。
+     *
+     * @param groupOpenid   群 OpenID
+     * @param memberOpenids 成员 OpenID 列表
+     * @param duration      时长
+     * @return 提交人数
+     */
+    public int muteMembers(String groupOpenid, List<String> memberOpenids, Duration duration) {
+        Objects.requireNonNull(memberOpenids, "memberOpenids");
+        List<SetMemberMuteState> states = new ArrayList<>(memberOpenids.size());
+        for (String openid : memberOpenids) {
+            if (openid != null && !openid.isBlank()) {
+                states.add(SetMemberMuteState.add(openid, duration));
+            }
+        }
+        if (states.isEmpty()) {
+            throw new IllegalArgumentException("memberOpenids 不能为空");
+        }
+        groupAdminApi.setMemberMute(groupOpenid, states);
+        return states.size();
+    }
+
+    /**
+     * 禁言消息中所有被 @ 的普通用户（不含机器人）。
+     *
+     * @param msg      群全量消息事件
+     * @param duration 时长
+     * @return 提交人数
+     */
+    public int muteMentioned(GroupMessageCreate msg, Duration duration) {
+        Objects.requireNonNull(msg, "msg");
+        List<String> openids = new ArrayList<>();
+        for (User user : msg.mentionedUsers()) {
+            if (user == null) {
+                continue;
+            }
+            String openid = user.memberOpenid() != null ? user.memberOpenid() : user.id();
+            if (openid != null && !openid.isBlank()) {
+                openids.add(openid);
+            }
+        }
+        if (openids.isEmpty()) {
+            throw new IllegalArgumentException("消息没有 @ 任何普通用户");
+        }
+        return muteMembers(msg.groupOpenid(), openids, duration);
+    }
+
+    /**
+     * 批量解除禁言。
+     *
+     * @param groupOpenid   群 OpenID
+     * @param memberOpenids 成员 OpenID 列表
+     * @return 提交人数
+     */
+    public int unmuteMembers(String groupOpenid, List<String> memberOpenids) {
+        Objects.requireNonNull(memberOpenids, "memberOpenids");
+        List<SetMemberMuteState> states = new ArrayList<>(memberOpenids.size());
+        for (String openid : memberOpenids) {
+            if (openid != null && !openid.isBlank()) {
+                states.add(SetMemberMuteState.unmute(openid));
+            }
+        }
+        if (states.isEmpty()) {
+            throw new IllegalArgumentException("memberOpenids 不能为空");
+        }
+        groupAdminApi.setMemberMute(groupOpenid, states);
+        return states.size();
+    }
+
+    /**
+     * 批量移除成员（1~20 个）。
+     *
+     * @param groupOpenid   群 OpenID
+     * @param memberOpenids 成员 OpenID 列表
+     * @return 移除结果
+     */
+    public BatchRemoveMembersResult kickMembers(String groupOpenid, List<String> memberOpenids) {
+        return groupAdminApi.batchRemoveMembers(groupOpenid, memberOpenids, false);
+    }
+
+    /**
+     * 移除消息中所有被 @ 的普通用户。
+     *
+     * @param msg 群全量消息事件
+     * @return 移除结果；没有目标时返回 null
+     */
+    public BatchRemoveMembersResult kickMentioned(GroupMessageCreate msg) {
+        Objects.requireNonNull(msg, "msg");
+        List<String> openids = new ArrayList<>();
+        for (User user : msg.mentionedUsers()) {
+            if (user == null) {
+                continue;
+            }
+            String openid = user.memberOpenid() != null ? user.memberOpenid() : user.id();
+            if (openid != null && !openid.isBlank()) {
+                openids.add(openid);
+            }
+        }
+        if (openids.isEmpty()) {
+            return null;
+        }
+        return kickMembers(msg.groupOpenid(), openids);
+    }
+
+    /**
+     * @return 群管理 API（成员/黑名单/审批等）
      */
     public GroupAdminApi api() {
         return groupAdminApi;

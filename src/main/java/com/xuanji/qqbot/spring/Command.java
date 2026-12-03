@@ -28,9 +28,9 @@ import java.lang.annotation.Target;
 @Documented
 public @interface Command {
     /**
-     * 匹配方式（必填）。
+     * 匹配方式，默认 {@link CommandMatchType#EXACT}。
      */
-    CommandMatchType type();
+    CommandMatchType type() default CommandMatchType.EXACT;
 
     /**
      * 匹配串或正则（必填）。

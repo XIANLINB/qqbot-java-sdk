@@ -173,6 +173,46 @@ public final class Events {
     }
 
     /**
+     * 类型安全快捷订阅：单聊消息。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onC2cMessageCreate(Consumer<C2cMessageCreate> handler) {
+        return on(C2cMessageCreate.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：群 @ 消息。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupAtMessageCreate(Consumer<GroupAtMessageCreate> handler) {
+        return on(GroupAtMessageCreate.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：群全量消息。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupMessageCreate(Consumer<GroupMessageCreate> handler) {
+        return on(GroupMessageCreate.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：频道消息。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onChannelMessageCreate(Consumer<ChannelMessageEvent> handler) {
+        return on(ChannelMessageEvent.class, handler);
+    }
+
+    /**
      * 订阅所有已解析事件。
      *
      * @param handler 回调

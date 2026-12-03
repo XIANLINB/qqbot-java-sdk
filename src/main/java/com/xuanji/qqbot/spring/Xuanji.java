@@ -6,14 +6,16 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
+import org.springframework.stereotype.Component;
+
 /**
- * 标记本类为 xuanji 机器人插件（Shiro 的 {@code @Shiro} 对应物）。
- * 其中带事件注解的方法会被自动注册。
+ * 标记本类为 xuanji 机器人插件。
  * <p>
- * 通常还需是 Spring {@code @Component}（或 {@code @Service}）以便进入容器。
+ * 已元注解 {@link Component}，无需再写 {@code @Component}；旧代码同时保留也不冲突。
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
+@Component
 public @interface Xuanji {
 }

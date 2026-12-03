@@ -4,7 +4,7 @@
 
 **让 Java 开发者在 10 分钟内接上 QQ 官方机器人** — 轻量、中文排错、断线自愈
 
-`Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT` · `Maven Central`
+`Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT`
 
 **QQ官方机器人开发交流群：[1019955788](https://qm.qq.com/q/1019955788)**
 
@@ -19,6 +19,27 @@
 - **排错不用猜**：内置 300 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
 - **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
 
+## 30 秒极简：纯 Java 五到八行
+
+不写 Spring、不写 yml，直接 `main`：
+
+```java
+public static void main(String[] args) {
+    Bot.start(System.getenv("QQBOT_APP_ID"), System.getenv("QQBOT_APP_SECRET"))
+       .onC2c("你好", (msg, bot) -> "你也好")
+       .onGroupAt("你好", (msg, bot) -> "你也好")
+       .onGroupMessageRegex("禁言\\s*(\\d+)", (msg, bot) -> {
+           bot.groups().muteMentioned(msg, Duration.ofMinutes(1));
+           return "已禁言";
+       })
+       .await();
+}
+```
+
+- 返回值是 `String` / `PostMessage` / `OutgoingMessage` 时自动回复；
+- `await()` 负责连接网关并保持非 daemon 运行，Ctrl+C 优雅退出；
+- Spring 用户继续使用下面的注解方式，两种方式可以混用。
+
 ## 目录
 
 | 想了解 | 跳转 |
@@ -30,6 +51,7 @@
 | 全部配置项 | [配置参考](#配置参考) |
 | 出问题怎么查 | [日志与排错](#日志与排错) |
 | 同时跑多台机器人 | [多机器人](#多机器人) |
+| 参与贡献 / 赞助 | [GitHub 协作与赞助](docs/guide/12-GitHub协作与赞助.md) |
 | 个人 / 企业怎么选 | [开发者指引](#开发者指引) |
 | 许可证与合规 | [License](#license) |
 
@@ -52,6 +74,8 @@
     <version>1.1.1</version>
 </dependency>
 ```
+
+> 1.1.1 尚未同步到 Central 时，先在本仓库执行 `.\mvnw.cmd -DskipTests install`，本地工程即可解析。
 
 ## 快速开始
 
@@ -110,29 +134,73 @@ WebSocket 首连失败默认终止应用启动，可加 `xuanji.websocket.fail-f
 单聊收到「你好」回复「你也好」，群聊被 @「你好」也回复「你也好」：
 
 ```java
-@Xuanji
-@Component
+@Xuanji // 已包含 @Component，无需再写
 public class HelloPlugin {
 
     /** 单聊：收到「你好」回复「你也好」 */
     @C2cMessageCreateEvent
-    @Command(type = CommandMatchType.EXACT, value = "你好")
+    @Command("你好")
     public void onC2cHello(C2cMessageCreate msg, Bot bot) {
-        bot.reply(msg, "你也好");
+        bot.c2c().reply(msg, "你也好");
     }
 
-    /** 群聊：@机器人 说「你好」回复「你也好」（返回值即回复） */
-    @GroupMessageCreateEvent
-    @Command(type = CommandMatchType.EXACT, value = "你好", at = At.REQUIRED)
-    public String onGroupHello(GroupMessageCreate msg) {
+    /** 群聊：@机器人 说「你好」回复「你也好」 */
+    @GroupAtMessageCreateEvent
+    @Command(value = "你好", at = At.REQUIRED)
+    public String onGroupHello(GroupAtMessageCreate msg) {
         return "你也好";
+    }
+
+    /** 群聊：@机器人 禁言 @张三 1（需要群全量消息权限） */
+    @GroupMessageCreateEvent
+    @Command(value = "\\s*禁言\\s*\\d+\\s*",
+             type = CommandMatchType.REGEX, at = At.REQUIRED)
+    public String onMute(GroupMessageCreate msg, Bot bot) {
+        int minutes = Integer.parseInt(msg.contentWithoutMentions().replaceAll("\\D", ""));
+        try {
+            int n = bot.groups().muteMentioned(msg, Duration.ofMinutes(minutes));
+            return "已禁言 " + n + " 人";
+        } catch (PermissionException e) {
+            return "需要群管理员权限";
+        }
     }
 }
 ```
 
+`@Command("你好")` 默认就是 EXACT，不用再写 `type`。
+旧写法 `@Xuanji @Component` 仍然有效。
+回声用 `@GroupAtMessageCreateEvent` 即可；禁言命令依赖 `GROUP_MESSAGE_CREATE`（接收所有群消息），需要平台权限。
+
 启动 Spring Boot 应用，日志出现 `[xuanji][websocket][{bot}] 网关已连接` 即接入成功。
 
 > 群聊里记得 **@机器人** 再发「你好」；未 @ 的普通群消息不会触发带 `at = At.REQUIRED` 的指令。
+
+### 场景门面：群 / 单聊 / 频道
+
+新代码统一从场景入口走，不必记 `proactiveMsg*` / `passiveMsg*`：
+
+| 场景 | 主动 | 被动 | 场景专属 |
+|---|---|---|---|
+| 群 | `bot.groups().send(groupOpenid, "文本")` | `bot.groups().reply(event, "文本")` | `muteMembers` / `muteMentioned` / `kickMembers` / `kickMentioned` |
+| 单聊 | `bot.c2c().send(userOpenid, "文本")` | `bot.c2c().reply(event, "文本")` | `typing` / `recall` |
+| 频道 | `bot.channels().sendText(channelId, "文本")` | `bot.channels().reply(event, "文本")` | Embed / Markdown / 论坛 / 音频 |
+
+```java
+// 主动
+bot.groups().send("GROUP_OPENID", "公告");
+bot.c2c().send("USER_OPENID", "在吗");
+
+// 被动：自动带 msg_id + msg_seq
+bot.groups().reply(msg, "收到");
+bot.channels().reply(msg, OutgoingMessage.markdown("**收到**"));
+
+// 批量禁言 / 禁言消息里 @ 的人
+bot.groups().muteMembers("GROUP_OPENID", List.of("A", "B"), Duration.ofMinutes(1));
+bot.groups().muteMentioned(msg, Duration.ofMinutes(1));
+```
+
+富类型统一用 `OutgoingMessage`：`text / markdown / image / media / ark / card / embed`。
+旧 `replyMarkdown / replyArk / ...` 仍兼容，但新代码建议用 `reply(event, OutgoingMessage.xxx(...))`。
 
 ### 语法糖速览
 
@@ -372,7 +440,9 @@ Markdown / 文本内可嵌入：
 
 | 方法 | 说明 |
 |------|------|
-| `bot.messaging() / mediaActions() / groups() / channels() / menus() / connection()` | **能力门面（新代码推荐）**；旧方法继续保留兼容 |
+| `bot.groups() / bot.c2c() / bot.channels()` | **场景门面（最推荐）**：发消息、回复、禁言/踢人/频道动作 |
+| `bot.messaging() / mediaActions() / menus() / connection()` | 跨场景/富媒体/菜单/连接门面 |
+| `group()` / `channel()` | 底层 API 兼容入口；新代码用 `groups().api()` / `channels().api()` |
 | `getBotInfo()` | 获取机器人详情 |
 | `getUserInfo(userOpenid)` | 用户基本信息（昵称/头像/union_openid/是否接受主动） |
 | `generateShareUrl(callbackData?)` | 生成机器人分享/添加链接 |
@@ -389,7 +459,8 @@ Markdown / 文本内可嵌入：
 | `mediaLibrary()` | 素材管理（平台托管图片，换 `qqbot-media://`） |
 | `passiveMsgGroupWithReference(...)` | 引用回复 |
 | `respondInteraction(id/event, code)` | 响应按钮互动（3 秒内） |
-| `group()` | 群管理 |
+| `groups().api()` | 群管理底层 API |
+| `c2c()` | 单聊场景（发送/回复/输入中/撤回） |
 | `channel()` | 频道域（频道/子频道/消息/成员/身份组/权限/公告/精华/日程/表态/私信/论坛/音频） |
 | `async()` | 异步门面（CompletableFuture），适合并行编排 |
 | `joinApproval()` | 入群自动审批策略 |
@@ -400,7 +471,7 @@ Markdown / 文本内可嵌入：
 | `platformName()` | 平台侧机器人昵称 |
 | `events()` | 事件总线 |
 
-`group()` 群管理能力：`getGroupInfo` / `getBotState` / `listMembers` / `getMember` / `batchRemoveMembers` /
+`bot.groups().api()` 群管理能力：`getGroupInfo` / `getBotState` / `listMembers` / `getMember` / `batchRemoveMembers` /
 `listBlacklist` / `blacklistAdd` / `blacklistDel` / `getRestrictChatSetting` / `muteMember` / `unmuteMember` /
 `listJoinRequests` / `approveJoinRequest` / `declineJoinRequest`。
 
@@ -408,7 +479,7 @@ Markdown / 文本内可嵌入：
 
 | 注解 | 作用 |
 |------|------|
-| `@Xuanji` | 标记插件类（需同时为 Spring Bean） |
+| `@Xuanji` | 标记插件类；已含 `@Component`，无需再写 |
 | `@C2cMessageCreateEvent` | 单聊消息 |
 | `@GroupAtMessageCreateEvent` | 群 @ 机器人消息（未开全量时） |
 | `@GroupMessageCreateEvent` | 群消息（全量模式，含 @） |
@@ -422,7 +493,7 @@ Markdown / 文本内可嵌入：
 | `@InteractionCreateEvent` | 按钮等互动回调 |
 | `@AnyEvent` | 接收全部事件，自行按 `event.type()` 细分 |
 | `@XuanjiListener("事件名")` | 旧版事件名绑定（仍可用；新代码建议用上面的具体注解） |
-| `@Command` | 内容过滤与 @ 语义：`type`（PREFIX/SUFFIX/EXACT/REGEX）、`at`（REQUIRED/ANY/NOT） |
+| `@Command` | 内容过滤与 @ 语义：`type`（默认 EXACT，可 PREFIX/SUFFIX/REGEX）、`at`（REQUIRED/ANY/NOT） |
 | `@Order` | 插件类 / 监听方法执行顺序，值小的先触发 |
 
 ## 可靠性说明

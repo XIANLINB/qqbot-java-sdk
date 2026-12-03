@@ -96,6 +96,7 @@ public class Bot implements AutoCloseable {
     private final com.xuanji.qqbot.facade.Messaging messaging;
     private final com.xuanji.qqbot.facade.MediaActions mediaActions;
     private final com.xuanji.qqbot.facade.GroupActions groupActions;
+    private final com.xuanji.qqbot.facade.C2cActions c2cActions;
     private final com.xuanji.qqbot.facade.ChannelActions channelActions;
     private final com.xuanji.qqbot.facade.MenuActions menuActions;
     private final com.xuanji.qqbot.facade.ConnectionActions connectionActions;
@@ -169,7 +170,9 @@ public class Bot implements AutoCloseable {
                 replyRouter, messageApi, seqAllocator, events, this.logConfig);
         this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(
                 mediaApi, messageApi, mediaLibraryApi, replyRouter);
-        this.groupActions = new com.xuanji.qqbot.facade.GroupActions(groupAdminApi);
+        this.groupActions = new com.xuanji.qqbot.facade.GroupActions(
+                messageApi, replyRouter, groupAdminApi);
+        this.c2cActions = new com.xuanji.qqbot.facade.C2cActions(messageApi, replyRouter);
         this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(channelApi, replyRouter);
         this.menuActions = new com.xuanji.qqbot.facade.MenuActions(menuPanelApi);
         this.connectionActions = new com.xuanji.qqbot.facade.ConnectionActions(
@@ -189,6 +192,24 @@ public class Bot implements AutoCloseable {
      */
     public static Bot create(QqBotOptions options) {
         return builder().options(options).build();
+    }
+
+    /**
+     * 极简启动：构建 + 注册事件 + {@code await()} 阻塞运行。
+     * <p>
+     * 示例：
+     * <pre>{@code
+     * Bot.start(appId, secret)
+     *    .onGroupAt("你好", (msg, bot) -> "你也好")
+     *    .await();
+     * }</pre>
+     *
+     * @param appId     AppID
+     * @param appSecret AppSecret
+     * @return 极简启动器
+     */
+    public static QuickStart start(String appId, String appSecret) {
+        return QuickStart.start(appId, appSecret);
     }
 
     // ==================== 动作 API ====================
@@ -1110,6 +1131,15 @@ public class Bot implements AutoCloseable {
      */
     public com.xuanji.qqbot.facade.GroupActions groups() {
         return groupActions;
+    }
+
+    /**
+     * 单聊场景门面（新代码推荐入口）。
+     *
+     * @return 单聊门面
+     */
+    public com.xuanji.qqbot.facade.C2cActions c2c() {
+        return c2cActions;
     }
 
     /**

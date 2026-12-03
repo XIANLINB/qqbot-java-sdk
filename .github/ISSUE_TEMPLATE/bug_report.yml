@@ -1,0 +1,40 @@
+name: Bug 报告
+description: 报告一个可复现的问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请先搜索已有 Issue，并尽量提供最小复现。
+  - type: input
+    id: version
+    attributes:
+      label: SDK 版本
+      placeholder: 1.1.1
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: JDK / Spring Boot
+      placeholder: JDK 17 / Boot 3.5.0
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为 / 日志
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 最小复现
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 已搜索已有 Issue
+          required: true
+        - label: 已移除 AppSecret/token 等敏感信息
+          required: true
