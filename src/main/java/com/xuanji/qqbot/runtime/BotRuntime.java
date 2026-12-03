@@ -23,6 +23,7 @@ public final class BotRuntime {
     private final GatewayApi gatewayApi;
     private final TokenSource tokenSource;
     private final Events events;
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     private volatile GatewaySupervisor supervisor;
     /** 是否以 webhook 方式接入（没有长连接） */
@@ -37,10 +38,23 @@ public final class BotRuntime {
      * @param events     事件总线（供网关投递事件）
      */
     public BotRuntime(QqBotOptions options, GatewayApi gatewayApi, TokenSource tokenSource, Events events) {
+        this(options, gatewayApi, tokenSource, events, null);
+    }
+
+    /**
+     * @param options     配置
+     * @param gatewayApi  网关 API
+     * @param tokenSource token 来源
+     * @param events      事件总线
+     * @param logConfig   Bot 级日志配置；null 使用静态默认
+     */
+    public BotRuntime(QqBotOptions options, GatewayApi gatewayApi, TokenSource tokenSource, Events events,
+                      com.xuanji.qqbot.log.LogConfig logConfig) {
         this.options = Objects.requireNonNull(options, "options");
         this.gatewayApi = Objects.requireNonNull(gatewayApi, "gatewayApi");
         this.tokenSource = Objects.requireNonNull(tokenSource, "tokenSource");
         this.events = Objects.requireNonNull(events, "events");
+        this.logConfig = logConfig;
     }
 
     /**
@@ -57,7 +71,8 @@ public final class BotRuntime {
         }
         int[] effectiveShard = shard == null || shard.length != 2 ? new int[]{0, 1} : shard;
         GatewaySupervisor sup = new GatewaySupervisor(gatewayApi, tokenSource::accessToken, intents, events,
-                effectiveShard, "websocket/" + options.credentials().appId(), options.connectListener());
+                effectiveShard, "websocket/" + options.credentials().appId(),
+                options.connectListener(), logConfig);
         // 先登记再等待：startAndAwait 失败时会触发 onDead -> 后台重连，
         // 若此时还没登记，Bot.close() 将无法关闭这个孤儿守护，造成重复连接/事件。
         this.supervisor = sup;

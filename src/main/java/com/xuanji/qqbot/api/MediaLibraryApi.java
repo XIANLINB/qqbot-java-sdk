@@ -44,7 +44,7 @@ import java.util.function.Supplier;
  * 限制：单张 ≤10MB；仅 png/jpeg/gif/webp；单机器人 100 张；
  * 引用链接自最后一次被消息引用起 90 天未使用则失效（滑动过期）。
  */
-public final class MediaLibraryApi {
+public final class MediaLibraryApi implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(MediaLibraryApi.class);
 
     /** 单张图片大小上限：10MB */
@@ -61,9 +61,15 @@ public final class MediaLibraryApi {
             "image/png", "image/jpeg", "image/gif", "image/webp");
 
     private final ApiCall api;
+    private final Duration connectTimeout;
     private final Duration requestTimeout;
+    /** 直传专用通道：真实 JdkTransport 时首次使用按素材超时创建；测试替身时复用 */
+    private volatile Transport uploadTransport;
+    private volatile boolean ownsUploadTransport;
     /** 机器人标识（日志用），可 null */
     private final Supplier<String> botTagSupplier;
+    /** Bot 级日志配置；null 使用静态默认 */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     /**
      * @param api 鉴权调用器（OpenAPI 侧）
@@ -89,9 +95,55 @@ public final class MediaLibraryApi {
      */
     public MediaLibraryApi(ApiCall api, Duration connectTimeout, Duration requestTimeout,
                            Supplier<String> botTagSupplier) {
+        this(api, connectTimeout, requestTimeout, botTagSupplier, null);
+    }
+
+    /**
+     * @param api            鉴权调用器
+     * @param connectTimeout 直传连接超时
+     * @param requestTimeout 直传单次超时
+     * @param botTagSupplier 机器人标识（日志用）
+     * @param logConfig      Bot 级日志配置；null 使用静态默认
+     */
+    public MediaLibraryApi(ApiCall api, Duration connectTimeout, Duration requestTimeout,
+                           Supplier<String> botTagSupplier,
+                           com.xuanji.qqbot.log.LogConfig logConfig) {
         this.api = api;
-        this.requestTimeout = requestTimeout;
+        this.connectTimeout = connectTimeout == null ? Duration.ofSeconds(60) : connectTimeout;
+        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(60) : requestTimeout;
+        Transport base = api.transport();
+        if (!(base instanceof Transport.JdkTransport)) {
+            this.uploadTransport = base;
+        }
         this.botTagSupplier = botTagSupplier;
+        this.logConfig = logConfig;
+    }
+
+    /** 首次直传才创建独立 client，避免只用 OpenAPI 的 Bot 多一个 HttpClient。 */
+    private Transport uploadTransport() {
+        Transport current = uploadTransport;
+        if (current != null) {
+            return current;
+        }
+        synchronized (this) {
+            if (uploadTransport == null) {
+                uploadTransport = new Transport.JdkTransport(connectTimeout, requestTimeout);
+                ownsUploadTransport = true;
+            }
+            return uploadTransport;
+        }
+    }
+
+    @Override
+    public void close() {
+        Transport current = uploadTransport;
+        if (ownsUploadTransport && current != null) {
+            try {
+                current.close();
+            } catch (RuntimeException ignored) {
+                // 关闭失败不影响进程退出
+            }
+        }
     }
 
     private String botTag() {
@@ -258,12 +310,17 @@ public final class MediaLibraryApi {
         if (presignedUrl == null || presignedUrl.isBlank()) {
             throw new QqBotException("presigned_url 为空，无法直传");
         }
-        SdkLog.Entry entry = SdkLog.of(log, LogDomain.MEDIA, botTag())
+        SdkLog.Entry entry = SdkLog.of(log, LogDomain.MEDIA, botTag(), logConfig)
                 .field("类型", contentType)
                 .field("大小", data.length + "B");
         long start = System.nanoTime();
-        // 直传走 Transport（与 OpenAPI 同一条通道），假传输即可离线拦截
-        Transport.RawResponse resp = api.transport().exchange(new Transport.RawRequest(
+        // 直传走 Transport（与 OpenAPI 同一条通道），但使用素材上传自己的请求超时；
+        // 共享同一个 HttpClient，只替换 per-request timeout 视图。
+        Transport upload = uploadTransport();
+        if (upload instanceof Transport.JdkTransport jdk) {
+            upload = jdk.withRequestTimeout(requestTimeout);
+        }
+        Transport.RawResponse resp = upload.exchange(new Transport.RawRequest(
                 "PUT", URI.create(presignedUrl), java.util.Map.of("Content-Type", contentType), data));
         if (resp == null) {
             TransportException ex = new TransportException("素材直传无响应");

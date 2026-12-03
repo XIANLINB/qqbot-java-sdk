@@ -92,11 +92,26 @@ public class Bot implements AutoCloseable {
     private final com.xuanji.qqbot.reply.ReplyRouter replyRouter;
     /** 连接内核：网关接入 / 状态 / 关闭 */
     private final com.xuanji.qqbot.runtime.BotRuntime runtime;
+    /** 领域能力门面（推荐新代码使用，Bot 上的方法保留兼容） */
+    private final com.xuanji.qqbot.facade.Messaging messaging;
+    private final com.xuanji.qqbot.facade.MediaActions mediaActions;
+    private final com.xuanji.qqbot.facade.GroupActions groupActions;
+    private final com.xuanji.qqbot.facade.ChannelActions channelActions;
+    private final com.xuanji.qqbot.facade.MenuActions menuActions;
+    private final com.xuanji.qqbot.facade.ConnectionActions connectionActions;
+    /** Bot 级日志配置（成功开关/慢阈值/raw 截断/sink） */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor) {
+        this(options, transport, ownsTransport, ownedExecutor, null);
+    }
+
+    protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor,
+                  com.xuanji.qqbot.log.LogConfig logConfig) {
         this.options = options;
         this.ownsTransport = ownsTransport;
         this.ownedExecutor = ownedExecutor;
+        this.logConfig = logConfig;
         MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
         if (ownsTransport) {
             // 主通道与媒体通道共享同一个 HttpClient（连接池/selector 线程），
@@ -113,19 +128,19 @@ public class Bot implements AutoCloseable {
             this.transport = transport;
             this.mediaTransport = transport;
         }
-        this.tokenSource = new TokenSource(this.transport, options);
+        this.tokenSource = new TokenSource(this.transport, options, this.logConfig);
         this.subscriptions = new com.xuanji.qqbot.event.Subscriptions();
-        this.events = new Events(options.eventExecutor(), subscriptions);
+        this.events = new Events(options.eventExecutor(), subscriptions, this.logConfig);
         this.apiCall = new ApiCall(this.transport, options.baseUri(), tokenSource::accessToken,
-                events::botTag, events::logRawPayload, tokenSource::invalidate);
+                events::botTag, events::logRawPayload, tokenSource::invalidate, this.logConfig);
         // 富媒体上传走独立 transport：超时可单独配置（默认 60s/60s）。
         ApiCall mediaCall = new ApiCall(this.mediaTransport, options.baseUri(), tokenSource::accessToken,
-                events::botTag, events::logRawPayload, tokenSource::invalidate);
+                events::botTag, events::logRawPayload, tokenSource::invalidate, this.logConfig);
         this.messageApi = new MessageApi(apiCall);
         this.channelApi = new com.xuanji.qqbot.api.ChannelApi(apiCall);
-        this.mediaApi = new MediaApi(mediaCall, mediaSpec, events::botTag);
+        this.mediaApi = new MediaApi(mediaCall, mediaSpec, events::botTag, this.logConfig);
         this.mediaLibraryApi = new MediaLibraryApi(mediaCall, mediaSpec.connectTimeout(),
-                mediaSpec.requestTimeout(), events::botTag);
+                mediaSpec.requestTimeout(), events::botTag, this.logConfig);
         this.userApi = new UserApi(apiCall);
         this.groupAdminApi = new GroupAdminApi(apiCall);
         this.menuPanelApi = new MenuPanelApi(apiCall);
@@ -133,7 +148,14 @@ public class Bot implements AutoCloseable {
         this.interactionApi = new com.xuanji.qqbot.api.InteractionApi(apiCall);
         this.gatewayApi = new GatewayApi(apiCall);
         this.replyRouter = new com.xuanji.qqbot.reply.ReplyRouter(messageApi, channelApi, seqAllocator);
-        this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events);
+        this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events,
+                this.logConfig);
+        this.messaging = new com.xuanji.qqbot.facade.Messaging(this);
+        this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(this);
+        this.groupActions = new com.xuanji.qqbot.facade.GroupActions(this);
+        this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(this);
+        this.menuActions = new com.xuanji.qqbot.facade.MenuActions(this);
+        this.connectionActions = new com.xuanji.qqbot.facade.ConnectionActions(this);
     }
 
     /**
@@ -623,13 +645,13 @@ public class Bot implements AutoCloseable {
         long start = System.nanoTime();
         try {
             interactionApi.respond(interactionId, code);
-            SdkLog.of(log, LogDomain.ACT, events.botTag())
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
                     .field("interaction_id", interactionId)
                     .field("code", code)
                     .cost((System.nanoTime() - start) / 1_000_000L)
                     .success("响应互动");
         } catch (ApiException e) {
-            SdkLog.of(log, LogDomain.ACT, events.botTag())
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
                     .field("interaction_id", interactionId)
                     .errCode(e.errCode(), e.detail(), e.hint())
                     .cost((System.nanoTime() - start) / 1_000_000L)
@@ -973,7 +995,7 @@ public class Bot implements AutoCloseable {
     public void recallGroupMsg(String groupOpenid, String messageId) {
         try {
             messageApi.recallGroup(groupOpenid, messageId);
-            SdkLog.of(log, LogDomain.ACT, events.botTag())
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
                     .field("群", groupOpenid)
                     .field("msg_id", messageId)
                     .success("撤回群消息");
@@ -995,7 +1017,7 @@ public class Bot implements AutoCloseable {
     public void recallC2cMsg(String userOpenid, String messageId) {
         try {
             messageApi.recallC2c(userOpenid, messageId);
-            SdkLog.of(log, LogDomain.ACT, events.botTag())
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
                     .field("用户", userOpenid)
                     .field("msg_id", messageId)
                     .success("撤回单聊消息");
@@ -1069,6 +1091,50 @@ public class Bot implements AutoCloseable {
     /**
      * @return 事件总线
      */
+    /**
+     * 消息能力门面（新代码推荐入口）。
+     *
+     * @return 消息门面
+     */
+    public com.xuanji.qqbot.facade.Messaging messaging() {
+        return messaging;
+    }
+
+    /**
+     * @return 富媒体门面
+     */
+    public com.xuanji.qqbot.facade.MediaActions mediaActions() {
+        return mediaActions;
+    }
+
+    /**
+     * @return 群管理门面
+     */
+    public com.xuanji.qqbot.facade.GroupActions groups() {
+        return groupActions;
+    }
+
+    /**
+     * @return 频道域门面
+     */
+    public com.xuanji.qqbot.facade.ChannelActions channels() {
+        return channelActions;
+    }
+
+    /**
+     * @return 菜单/面板门面
+     */
+    public com.xuanji.qqbot.facade.MenuActions menus() {
+        return menuActions;
+    }
+
+    /**
+     * @return 连接生命周期门面
+     */
+    public com.xuanji.qqbot.facade.ConnectionActions connection() {
+        return connectionActions;
+    }
+
     public Events events() {
         return events;
     }
@@ -1114,7 +1180,7 @@ public class Bot implements AutoCloseable {
                 return botId;
             }
         } catch (RuntimeException e) {
-            SdkLog.of(log, LogDomain.BOOT, events.botTag())
+            SdkLog.of(log, LogDomain.BOOT, events.botTag(), logConfig)
                     .exception(e)
                     .warn("获取机器人 id", "拿不到自身 id，无法过滤自己发出的事件");
         }
@@ -1143,13 +1209,13 @@ public class Bot implements AutoCloseable {
             GatewayApi.BotProfile p = getBotInfo();
             if (p != null && p.username() != null && !p.username().isBlank()) {
                 platformName = p.username();
-                SdkLog.of(log, LogDomain.BOOT, events.botTag())
+                SdkLog.of(log, LogDomain.BOOT, events.botTag(), logConfig)
                         .field("名称", platformName)
                         .field("appId", options.credentials().appId())
                         .success("获取机器人昵称");
             }
         } catch (RuntimeException e) {
-            SdkLog.of(log, LogDomain.BOOT, events.botTag())
+            SdkLog.of(log, LogDomain.BOOT, events.botTag(), logConfig)
                     .field("appId", options.credentials().appId())
                     .exception(e)
                     .warn("获取机器人昵称", "启动期拿不到昵称，不影响收消息");
@@ -1283,6 +1349,34 @@ public class Bot implements AutoCloseable {
     }
 
     /**
+     * 发送子频道文本消息（便捷方法，等价于 {@code channel().sendText(...)} 并转成统一结果）。
+     *
+     * @param channelId 子频道 ID
+     * @param content   文本
+     * @param msgId     被动消息 ID，可 null
+     * @return 发送结果
+     */
+    public MessageIdResult channelSendText(String channelId, String content, String msgId) {
+        var sent = channelApi.sendText(channelId, content, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
+    }
+
+    /**
+     * 发送子频道 Markdown 消息（便捷方法）。
+     *
+     * @param channelId 子频道 ID
+     * @param markdown  Markdown
+     * @param msgId     被动消息 ID，可 null
+     * @return 发送结果
+     */
+    public MessageIdResult channelSendMarkdown(String channelId, String markdown, String msgId) {
+        var sent = channelApi.sendMarkdown(channelId, markdown, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
+    }
+
+    /**
      * @return 富媒体 API
      */
     public MediaApi media() {
@@ -1346,6 +1440,13 @@ public class Bot implements AutoCloseable {
     }
 
     /**
+     * @return Bot 级日志配置；null 表示使用 SdkLog 静态默认
+     */
+    public com.xuanji.qqbot.log.LogConfig logConfig() {
+        return logConfig;
+    }
+
+    /**
      * @return HTTP 传输
      */
     public Transport transport() {
@@ -1363,6 +1464,16 @@ public class Bot implements AutoCloseable {
             async = null;
         }
         runtime.shutdown();
+        if (!events.isInEventThread()) {
+            // 先停收包，再给已排队/执行中的 handler 一小段 drain 时间；
+            // handler 内调用 close 时跳过，避免等待自己。
+            events.awaitIdle(java.time.Duration.ofSeconds(5));
+        }
+        try {
+            mediaLibraryApi.close();
+        } catch (RuntimeException ignored) {
+            // 素材直传通道关闭失败不阻断主通道清理
+        }
         if (ownsTransport) {
             try {
                 transport.close();
@@ -1384,7 +1495,7 @@ public class Bot implements AutoCloseable {
                 // 忽略
             }
         }
-        SdkLog.of(log, LogDomain.BOOT, events.botTag())
+        SdkLog.of(log, LogDomain.BOOT, events.botTag(), logConfig)
                 .field("状态", connectState())
                 .info("机器人已关闭");
     }
@@ -1401,6 +1512,7 @@ public class Bot implements AutoCloseable {
         private MediaSpec media;
         private ConnectListener connectListener;
         private int asyncPoolSize = 8;
+        private com.xuanji.qqbot.log.LogConfig logConfig;
 
         /**
          * @param appId AppID
@@ -1474,7 +1586,20 @@ public class Bot implements AutoCloseable {
          * @return this
          */
         public Builder logSink(com.xuanji.qqbot.log.SdkLogSink logSink) {
-            com.xuanji.qqbot.log.SdkLog.setSink(logSink);
+            com.xuanji.qqbot.log.LogConfig base = logConfig == null
+                    ? com.xuanji.qqbot.log.LogConfig.defaults() : logConfig;
+            this.logConfig = base.withSink(logSink);
+            return this;
+        }
+
+        /**
+         * Bot 级日志配置（成功开关/慢阈值/raw 截断/sink）。不配置时使用静态默认。
+         *
+         * @param logConfig 配置
+         * @return this
+         */
+        public Builder logConfig(com.xuanji.qqbot.log.LogConfig logConfig) {
+            this.logConfig = logConfig;
             return this;
         }
 
@@ -1514,7 +1639,7 @@ public class Bot implements AutoCloseable {
             );
         }
             boolean own = transport == null;
-            Bot created = new Bot(opts, transport, own, null);
+            Bot created = new Bot(opts, transport, own, null, logConfig);
             created.asyncPoolSize = this.asyncPoolSize;
             return created;
         }

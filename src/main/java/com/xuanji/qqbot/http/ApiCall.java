@@ -48,6 +48,8 @@ public final class ApiCall {
     private volatile RetryPolicy retryPolicy = RetryPolicy.defaults();
     /** 鉴权失败回调（用于让 TokenSource 失效缓存，下一次调用重新取票）；可为 null */
     private final Runnable authFailureHook;
+    /** Bot 级日志配置；null 使用静态默认 */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     /**
      * @param transport     HTTP 传输
@@ -88,12 +90,29 @@ public final class ApiCall {
     public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier,
                    Supplier<String> botTagSupplier, Supplier<Boolean> rawPayloadSupplier,
                    Runnable authFailureHook) {
+        this(transport, baseUri, tokenSupplier, botTagSupplier, rawPayloadSupplier,
+                authFailureHook, null);
+    }
+
+    /**
+     * @param transport          HTTP 传输
+     * @param baseUri            OpenAPI 基址
+     * @param tokenSupplier      返回裸 access_token
+     * @param botTagSupplier     机器人标识；可 null
+     * @param rawPayloadSupplier 是否打印响应原始报文；可 null
+     * @param authFailureHook    鉴权失败回调；可 null
+     * @param logConfig          Bot 级日志配置；null 使用静态默认
+     */
+    public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier,
+                   Supplier<String> botTagSupplier, Supplier<Boolean> rawPayloadSupplier,
+                   Runnable authFailureHook, com.xuanji.qqbot.log.LogConfig logConfig) {
         this.transport = transport;
         this.baseUri = baseUri;
         this.tokenSupplier = tokenSupplier;
         this.botTagSupplier = botTagSupplier;
         this.rawPayloadSupplier = rawPayloadSupplier;
         this.authFailureHook = authFailureHook;
+        this.logConfig = logConfig;
     }
 
     /**
@@ -168,7 +187,7 @@ public final class ApiCall {
         int attempts = 1 + Math.max(0, retryPolicy.maxRetries());
         RuntimeException last = null;
         for (int i = 1; i <= attempts; i++) {
-            SdkLog.Entry entry = SdkLog.of(log, LogDomain.OUT, botTag())
+            SdkLog.Entry entry = SdkLog.of(log, LogDomain.OUT, botTag(), logConfig)
                     .field("目标", targetOf(path))
                     .field("内容", bodyDesc(body))
                     .field("尝试", i > 1 ? i + "/" + attempts : null);
@@ -191,7 +210,7 @@ public final class ApiCall {
                 if (i < attempts && retryPolicy.retryable(method, e)) {
                     last = e;
                     entry.warn(action + " 准备重试", "第 " + i + " 次失败，将退避后重试");
-                    sleepBackoff(i);
+                    sleepBackoff(i, e);
                     continue;
                 }
                 if (e instanceof AuthException) {
@@ -205,7 +224,7 @@ public final class ApiCall {
                 if (i < attempts && retryPolicy.retryable(method, e)) {
                     last = e;
                     entry.warn(action + " 准备重试", "第 " + i + " 次失败，将退避后重试");
-                    sleepBackoff(i);
+                    sleepBackoff(i, e);
                     continue;
                 }
                 entry.error(action);
@@ -233,8 +252,12 @@ public final class ApiCall {
         }
     }
 
-    private void sleepBackoff(int attempt) {
+    private void sleepBackoff(int attempt, RuntimeException failure) {
         long ms = retryPolicy.delayMs(attempt);
+        if (failure instanceof RateLimitException rate && rate.retryAfterMillis() > 0) {
+            // 优先遵守服务端建议，最多等 60s，避免恶意/异常响应把线程挂死
+            ms = Math.min(rate.retryAfterMillis(), 60_000L);
+        }
         try {
             Thread.sleep(ms);
         } catch (InterruptedException e) {
@@ -290,7 +313,8 @@ public final class ApiCall {
         }
         if (rawPayload() && payload != null && payload.length > 0) {
             log.info("[RAW][OUT][{}][{}][请求] {}", botTag(), actionZh(method, path),
-                    SdkLog.rawJson(new String(payload, java.nio.charset.StandardCharsets.UTF_8)));
+                    SdkLog.rawJson(new String(payload, java.nio.charset.StandardCharsets.UTF_8),
+                            rawMaxLength()));
         }
         return transport.exchange(new Transport.RawRequest(method, uri, headers, payload));
     }
@@ -332,6 +356,10 @@ public final class ApiCall {
 
     private boolean rawPayload() {
         return rawPayloadSupplier != null && Boolean.TRUE.equals(rawPayloadSupplier.get());
+    }
+
+    private int rawMaxLength() {
+        return logConfig == null ? SdkLog.rawMaxLength() : logConfig.rawMaxLength();
     }
 
     /**
@@ -654,10 +682,16 @@ public final class ApiCall {
         }
 
         boolean hasErr = err != null && err.errCode != null && err.errCode != 0;
+        long retryAfterMs = retryAfterMillis(raw, err);
         if (hasErr) {
             // 官方：201/202 表示「异步成功但可能带 error body」，同样按 err_code 判定
-            throw ErrorCodes.toException(err.errCode, err.message != null ? err.message : "",
+            ApiException ex = ErrorCodes.toException(err.errCode, err.message != null ? err.message : "",
                     err.traceId != null ? err.traceId : traceId, status);
+            if (ex instanceof RateLimitException rl) {
+                ex = new RateLimitException(rl.errCode(), rl.detail(), rl.traceId(), rl.httpStatus(),
+                        retryAfterMs > 0 ? retryAfterMs : rl.retryAfterMillis());
+            }
+            throw ex;
         }
 
         if (status >= 400) {
@@ -666,14 +700,15 @@ public final class ApiCall {
                 throw new AuthException(0, "HTTP 401 认证失败: " + truncate(body), traceId, status);
             }
             if (status == 429) {
-                throw new RateLimitException(0, "HTTP 429 频率限制: " + truncate(body), traceId, status);
+                throw new RateLimitException(0, "HTTP 429 频率限制: " + truncate(body), traceId, status,
+                        retryAfterMs);
             }
             throw new ApiException(0, "HTTP " + status + ": " + truncate(body), traceId, status);
         }
 
         if (type == Void.class || body.isBlank()) {
             if (type != Void.class && type != Transport.RawResponse.class && body.isBlank()) {
-                SdkLog.of(log, LogDomain.OUT, botTag()).http(status)
+                SdkLog.of(log, LogDomain.OUT, botTag(), logConfig).http(status)
                         .unknown("接口响应", "响应体为空，期望 " + type.getSimpleName());
             }
             return null;
@@ -686,7 +721,8 @@ public final class ApiCall {
         }
         // 成功响应原始报文（与 IN 侧同一开关）
         if (rawPayload() && !body.isBlank()) {
-            log.info("[RAW][OUT][{}][{}][响应] {}", botTag(), actionZhOfDesc(path), SdkLog.rawJson(body));
+            log.info("[RAW][OUT][{}][{}][响应] {}", botTag(), actionZhOfDesc(path),
+                    SdkLog.rawJson(body, rawMaxLength()));
         }
         return Json.read(body, type);
     }
@@ -695,6 +731,26 @@ public final class ApiCall {
     private static String actionZhOfDesc(String desc) {
         int i = desc == null ? -1 : desc.indexOf(' ');
         return i > 0 ? actionZh(desc.substring(0, i), desc.substring(i + 1)) : String.valueOf(desc);
+    }
+
+    /** Retry-After（秒）或响应体 retry_after（秒/毫秒）→ 毫秒；取不到返回 0。 */
+    private static long retryAfterMillis(Transport.RawResponse raw, ErrorBody err) {
+        Long seconds = parseSeconds(raw.header("Retry-After"));
+        if (seconds == null && err != null) {
+            seconds = parseSeconds(err.retryAfter == null ? null : String.valueOf(err.retryAfter));
+        }
+        return seconds == null ? 0L : Math.max(0L, seconds * 1000L);
+    }
+
+    private static Long parseSeconds(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String truncate(String s) {
@@ -728,5 +784,8 @@ public final class ApiCall {
         /** 链路追踪 ID */
         @JsonProperty("trace_id")
         public String traceId;
+        /** 服务端建议等待（秒），部分网关/错误体会返回 */
+        @JsonProperty("retry_after")
+        public Object retryAfter;
     }
 }

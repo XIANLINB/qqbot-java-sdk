@@ -113,13 +113,23 @@ public final class SdkLog {
      * @return 可直接打印的字符串
      */
     public static String rawJson(String json) {
+        return rawJson(json, rawMaxLength);
+    }
+
+    /**
+     * 原始报文格式化（指定截断长度）。
+     *
+     * @param json 原始 JSON
+     * @param maxLength 单条最大字符数；&lt;=0 不截断
+     * @return 可直接打印的字符串
+     */
+    public static String rawJson(String json, int maxLength) {
         if (json == null) {
             return "";
         }
         String oneLine = json.replace("\r", "").replace("\n", " ");
-        int max = rawMaxLength;
-        if (max > 0 && oneLine.length() > max) {
-            return oneLine.substring(0, max) + "...[已截断 原始长度=" + oneLine.length() + "]";
+        if (maxLength > 0 && oneLine.length() > maxLength) {
+            return oneLine.substring(0, maxLength) + "...[已截断 原始长度=" + oneLine.length() + "]";
         }
         return oneLine;
     }
@@ -143,7 +153,20 @@ public final class SdkLog {
      * @return 构造器
      */
     public static Entry of(Logger log, LogDomain domain, String botTag) {
-        return new Entry(log, domain, botTag);
+        return new Entry(log, domain, botTag, null);
+    }
+
+    /**
+     * 使用 Bot 级日志配置构造一条日志。
+     *
+     * @param log    调用方 Logger
+     * @param domain 日志域
+     * @param botTag 机器人标识
+     * @param config Bot 级配置；null 表示使用静态默认
+     * @return 构造器
+     */
+    public static Entry of(Logger log, LogDomain domain, String botTag, LogConfig config) {
+        return new Entry(log, domain, botTag, config);
     }
 
     /**
@@ -177,6 +200,7 @@ public final class SdkLog {
         private final Logger log;
         private final LogDomain domain;
         private final String botTag;
+        private final LogConfig config;
         private Map<String, String> fields;
         private long costMs = -1;
         private int httpStatus = -1;
@@ -185,10 +209,11 @@ public final class SdkLog {
         private String hint;
         private Throwable error;
 
-        Entry(Logger log, LogDomain domain, String botTag) {
+        Entry(Logger log, LogDomain domain, String botTag, LogConfig config) {
             this.log = log;
             this.domain = domain;
             this.botTag = botTag;
+            this.config = config;
         }
 
         /**
@@ -261,7 +286,8 @@ public final class SdkLog {
          * @param action 动作中文名
          */
         public void success(String action) {
-            emit(successEnabled ? Level.INFO : Level.DEBUG, LogRecord.Outcome.SUCCESS, action);
+            boolean enabled = config != null ? config.successEnabled() : successEnabled;
+            emit(enabled ? Level.INFO : Level.DEBUG, LogRecord.Outcome.SUCCESS, action);
         }
 
         /**
@@ -339,7 +365,7 @@ public final class SdkLog {
                 case DEBUG -> log.isDebugEnabled();
                 default -> log.isTraceEnabled();
             };
-            SdkLogSink s = sink;
+            SdkLogSink s = config != null && config.sink() != null ? config.sink() : sink;
             if (!textEnabled && s == null) {
                 return;
             }
@@ -370,7 +396,7 @@ public final class SdkLog {
                 }
             }
             // 慢处理：额外一条 SLOW（不再重复走 sink 的慢逻辑）
-            long threshold = slowThresholdMs;
+            long threshold = config != null ? config.slowThresholdMs() : slowThresholdMs;
             if (threshold > 0 && costMs >= threshold && outcome != LogRecord.Outcome.SLOW) {
                 String slowLine = format(action, LogRecord.Outcome.SLOW) + " 超过阈值 " + threshold + "ms";
                 if (log.isWarnEnabled()) {

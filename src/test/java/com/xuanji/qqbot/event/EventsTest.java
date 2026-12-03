@@ -4,11 +4,17 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EventsTest {
 
@@ -58,5 +64,29 @@ class EventsTest {
         assertEquals(1, byType.size());
         assertInstanceOf(C2cMessageCreate.class, byType.get(0));
         assertEquals("U1", ((C2cMessageCreate) byType.get(0)).userOpenid());
+    }
+
+    @Test
+    void awaitIdleDrainsQueuedEvents() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        Events events = new Events(pool);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        events.on(GroupAddRobot.class, e -> {
+            started.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        events.dispatch(new GroupAddRobot("G1", null, null, "OP", 0L, "E1"));
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        assertEquals(1, events.pendingEvents());
+        assertFalse(events.awaitIdle(java.time.Duration.ofMillis(100)), "handler 未完成时不应返回空闲");
+        release.countDown();
+        assertTrue(events.awaitIdle(java.time.Duration.ofSeconds(2)));
+        assertEquals(0, events.pendingEvents());
+        pool.shutdownNow();
     }
 }

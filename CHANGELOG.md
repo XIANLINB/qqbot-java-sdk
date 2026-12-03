@@ -34,6 +34,14 @@
 - **事件拦截器**：业务 handler 异常现在会触发 `onError`（指标/告警可用）。
 - **监听注册**：`@Command(at=...)` 在非群事件上真正关闭过滤（此前 handler 永不触发）；
   父类/子类重写方法不再注册两次；`@XuanjiListener` 补齐实现，不再是死 API。
+- **429 退避**：解析 `Retry-After` / `retry_after`，优先按服务端建议等待（上限 60s）。
+- **素材直传超时**：`MediaLibraryApi` 的连接/请求超时真正生效；直传通道按需创建，避免空跑 client。
+- **优雅停机**：`Events.awaitIdle` 增加排队/执行中事件 drain；`Bot.close()` 先停收包再等待 5s，
+  `AsyncBot.close()` 改为 shutdown + awaitTermination。
+- **就绪检查**：新增 `qqbotReadiness`（Boot 3/4 双分支）；建连/重连返回 `OUT_OF_SERVICE`，
+  永久 CLOSED 返回 `DOWN`；主健康检查只要有一台 CLOSED 也不再报 UP。
+- **能力门面**：新增 `bot.messaging() / mediaActions() / groups() / channels() / menus() / connection()`，
+  旧方法保留兼容；新增 `LogConfig`，Bot 级成功开关/慢阈值/raw 截断/sink 不再只能全局配置。
 
 ### 资源与性能
 
@@ -74,13 +82,16 @@
   （300 条，行数钉死断言），新增 `entries()` 便于导出与版本 diff。
 - **媒体直传走 `Transport`**：`MediaApi` / `MediaLibraryApi` 的预签名 PUT 不再自建 `HttpClient`，
   与 OpenAPI 同通道；测试可统一拦截，`ApiCall` 新增 `transport()` 访问器。
+- **消息事件防腐层试点**：群/单聊三类消息先解析到内部 `MessagePayload`，再映射为公共事件 record；
+  平台字段变化只改内部模型与映射，不再直接冲击公共 API。
 - **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`；本轮修复 mvnw 执行位、GPG 误签名与 Boot 4 编译问题。
 
 ### 测试与文档
 
-- 测试增至 **219 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+- 测试增至 **223 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
   TokenSource 刷新失败单飞、去重跨类型、频道 Markdown、Builder executor、MsgSeq 有界、
-  非 Servlet Spring 上下文、多 `ExecutorService` 装配等用例。
+  非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
+  readiness 状态映射等用例。
 - README 修正：版本号、49 类事件、`subscribe-all` 推荐集合、raw payload 默认关闭、
   `allow-validation` 与 retry/observability 配置。
 

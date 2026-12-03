@@ -68,6 +68,44 @@ final class BotHealthSnapshot {
     }
 
     /**
+     * 就绪状态：只有全部机器人可正常收发事件才是 UP；
+     * 建连/重连中返回 OUT_OF_SERVICE（Actuator 默认 HTTP 503），永久 CLOSED 返回 DOWN。
+     *
+     * @param registry 注册表
+     * @return UP / OUT_OF_SERVICE / DOWN / UNKNOWN
+     */
+    static String readinessStatus(BotRegistry registry) {
+        if (registry.all().isEmpty()) {
+            return "UNKNOWN";
+        }
+        boolean outOfService = false;
+        for (BotRegistry.Entry e : registry.all()) {
+            String one = readinessOf(e.bot().connectionInfo().state());
+            if ("DOWN".equals(one)) {
+                return "DOWN";
+            }
+            if (!"UP".equals(one)) {
+                outOfService = true;
+            }
+        }
+        return outOfService ? "OUT_OF_SERVICE" : "UP";
+    }
+
+    /**
+     * 单台机器人状态 → 就绪语义。
+     *
+     * @param state 连接状态
+     * @return UP / OUT_OF_SERVICE / DOWN
+     */
+    static String readinessOf(ConnectState state) {
+        return switch (state) {
+            case CONNECTED, WEBHOOK -> "UP";
+            case CLOSED -> "DOWN";
+            case NOT_STARTED, CONNECTING, RECONNECTING -> "OUT_OF_SERVICE";
+        };
+    }
+
+    /**
      * @return 状态名：UP / DOWN / RECOVERING / UNKNOWN
      */
     String status() {

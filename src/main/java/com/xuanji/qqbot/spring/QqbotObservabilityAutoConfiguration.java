@@ -46,6 +46,16 @@ public class QqbotObservabilityAutoConfiguration {
         public QqbotHealthIndicator qqbotHealthIndicator(BotRegistry registry) {
             return new QqbotHealthIndicator(registry);
         }
+
+        /**
+         * @param registry 多机器人注册表
+         * @return 就绪检查（Bean 名 qqbotReadiness）
+         */
+        @Bean(name = "qqbotReadinessHealthIndicator")
+        @ConditionalOnMissingBean(QqbotReadinessHealthIndicator.class)
+        public QqbotReadinessHealthIndicator qqbotReadinessHealthIndicator(BotRegistry registry) {
+            return new QqbotReadinessHealthIndicator(registry);
+        }
     }
 
     /**
@@ -63,6 +73,16 @@ public class QqbotObservabilityAutoConfiguration {
         @ConditionalOnMissingBean(QqbotHealthContributor.class)
         public QqbotHealthContributor qqbotHealthContributor(BotRegistry registry) {
             return new QqbotHealthContributor(registry);
+        }
+
+        /**
+         * @param registry 多机器人注册表
+         * @return 就绪检查（Bean 名 qqbotReadiness）
+         */
+        @Bean(name = "qqbotReadinessHealthContributor")
+        @ConditionalOnMissingBean(QqbotReadinessHealthContributor.class)
+        public QqbotReadinessHealthContributor qqbotReadinessHealthContributor(BotRegistry registry) {
+            return new QqbotReadinessHealthContributor(registry);
         }
     }
 

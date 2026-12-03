@@ -101,6 +101,11 @@ public class XuanjiAutoConfiguration {
 
             XuanjiProperties.Media m = props.getMedia();
             Bot.Builder builder = Bot.builder().appId(appId).appSecret(secret)
+                    .logConfig(new com.xuanji.qqbot.log.LogConfig(
+                            props.getLog().isSuccess(),
+                            props.getLog().getSlowHandlerMs(),
+                            props.getDebug().getRawMaxLength(),
+                            null))
                     .media(new com.xuanji.qqbot.MediaSpec(
                             m.getConnectTimeout(), m.getRequestTimeout(), m.getRetry()));
             // 线程池：默认共享；配了 event-pool-size 的机器人用独立池（避免互相拖累）

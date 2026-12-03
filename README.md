@@ -338,6 +338,7 @@ Markdown / 文本内可嵌入：
 
 | 方法 | 说明 |
 |------|------|
+| `bot.messaging() / mediaActions() / groups() / channels() / menus() / connection()` | **能力门面（新代码推荐）**；旧方法继续保留兼容 |
 | `getBotInfo()` | 获取机器人详情 |
 | `getUserInfo(userOpenid)` | 用户基本信息（昵称/头像/union_openid/是否接受主动） |
 | `generateShareUrl(callbackData?)` | 生成机器人分享/添加链接 |
@@ -447,6 +448,24 @@ assertEquals("/v2/groups/G1/messages", fake.last().uri().getPath());
 |--------|----------|
 | 个人 / 小团队 | 直接按本文快速开始；先跑通单机器人，再考虑多机器人；出错先看 `[OUT] ... 失败` 里的 `hint` |
 | 企业 / 平台方 | 关注可观测（健康检查 / 指标 / MDC）、异步与重试、跨实例限流、密钥管理、发布工程——详见 `docs/guide/10-开发者指南.md` |
+
+## K8s 探针建议
+
+SDK 额外注册了就绪指标 `qqbotReadiness`（Bean 名）：
+
+```yaml
+management:
+  endpoint:
+    health:
+      group:
+        liveness:
+          include: ping            # 进程活着即可，不要把机器人连接放进 liveness
+        readiness:
+          include: qqbotReadiness  # CONNECTED/WEBHOOK=UP；建连/重连=OUT_OF_SERVICE(503)；CLOSED=DOWN
+```
+
+主健康检查 `qqbot` 适合给人看（含每台机器人的 close code、重连倒计时）；
+`qqbotReadiness` 适合 K8s readiness，避免网络抖动时被 liveness 误杀重启。
 
 ## License
 

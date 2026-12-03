@@ -127,6 +127,17 @@ public interface Transport extends AutoCloseable {
             this.ownsClient = ownsClient;
         }
 
+        /**
+         * 共享同一个 HttpClient、只替换单次请求超时的视图。
+         * 用于素材直传等需要独立超时、但不希望新建连接池的场景。
+         *
+         * @param timeout 单次请求超时；null 表示沿用当前值
+         * @return 新的 Transport 视图（不拥有 client）
+         */
+        public JdkTransport withRequestTimeout(Duration timeout) {
+            return new JdkTransport(client, timeout == null ? requestTimeout : timeout, false);
+        }
+
         @Override
         public void close() {
             if (!ownsClient) {

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.Executor;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class BotBuilderTest {
@@ -30,6 +31,21 @@ class BotBuilderTest {
                 .build()) {
             assertSame(executor, bot.options().eventExecutor(),
                     "options 里的 eventExecutor 不能被 media/connectListener 组合重置为 null");
+        }
+    }
+
+    @Test
+    void exposesCapabilityFacadesAndLogConfig() {
+        com.xuanji.qqbot.log.LogConfig config =
+                new com.xuanji.qqbot.log.LogConfig(false, 50, 1000, null);
+        try (Bot bot = Bot.builder().appId("1").appSecret("s").logConfig(config).build()) {
+            assertSame(config, bot.logConfig());
+            assertNotNull(bot.messaging());
+            assertNotNull(bot.mediaActions());
+            assertNotNull(bot.groups());
+            assertNotNull(bot.channels());
+            assertNotNull(bot.menus());
+            assertNotNull(bot.connection());
         }
     }
 }

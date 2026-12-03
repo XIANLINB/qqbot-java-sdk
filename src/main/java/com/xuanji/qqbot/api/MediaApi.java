@@ -62,6 +62,8 @@ public final class MediaApi {
     private final MediaSpec spec;
     /** 机器人标识（日志用），可 null */
     private final Supplier<String> botTagSupplier;
+    /** Bot 级日志配置；null 使用静态默认 */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     /**
      * @param api 已注入 token 的 OpenAPI 调用器
@@ -84,9 +86,21 @@ public final class MediaApi {
      * @param botTagSupplier 机器人标识（日志用），可为 null
      */
     public MediaApi(ApiCall api, MediaSpec spec, Supplier<String> botTagSupplier) {
+        this(api, spec, botTagSupplier, null);
+    }
+
+    /**
+     * @param api            已注入 token 的 OpenAPI 调用器
+     * @param spec           富媒体上传配置
+     * @param botTagSupplier 机器人标识（日志用）
+     * @param logConfig      Bot 级日志配置；null 使用静态默认
+     */
+    public MediaApi(ApiCall api, MediaSpec spec, Supplier<String> botTagSupplier,
+                    com.xuanji.qqbot.log.LogConfig logConfig) {
         this.api = api;
         this.spec = spec == null ? MediaSpec.defaults() : spec;
         this.botTagSupplier = botTagSupplier;
+        this.logConfig = logConfig;
     }
 
     private String botTag() {
@@ -111,14 +125,14 @@ public final class MediaApi {
             } catch (TransportException e) {
                 last = e;
                 if (i < attempts - 1) {
-                    SdkLog.of(log, LogDomain.MEDIA, botTag())
+                    SdkLog.of(log, LogDomain.MEDIA, botTag(), logConfig)
                             .field("重试", (i + 1) + "/" + (attempts - 1))
                             .exception(e)
                             .warn(action);
                 }
             }
         }
-        SdkLog.of(log, LogDomain.MEDIA, botTag())
+        SdkLog.of(log, LogDomain.MEDIA, botTag(), logConfig)
                 .field("尝试次数", attempts)
                 .exception(last)
                 .error(action);

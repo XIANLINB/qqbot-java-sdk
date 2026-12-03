@@ -63,4 +63,15 @@ class ApiCallTest {
         ApiCall call = new ApiCall(t, URI.create("https://api.bot.qq.com"), () -> "T");
         assertThrows(RateLimitException.class, () -> call.get("/x", String.class));
     }
+
+    @Test
+    void honorsRetryAfterHeader() {
+        FakeTransport t = new FakeTransport();
+        t.responses.add(new Transport.RawResponse(429, Map.of("Retry-After", "2"),
+                "{}".getBytes(StandardCharsets.UTF_8)));
+        ApiCall call = new ApiCall(t, URI.create("https://api.bot.qq.com"), () -> "T");
+        RateLimitException ex = assertThrows(RateLimitException.class,
+                () -> call.get("/x", String.class));
+        assertEquals(2000L, ex.retryAfterMillis());
+    }
 }

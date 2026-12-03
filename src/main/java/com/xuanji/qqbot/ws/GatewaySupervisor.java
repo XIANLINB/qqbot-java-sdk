@@ -42,6 +42,8 @@ public final class GatewaySupervisor implements AutoCloseable {
     private final String botTagBase;
     /** 连接生命周期监听；null 表示不监听 */
     private final ConnectListener connectListener;
+    /** Bot 级日志配置；null 使用静态默认 */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
@@ -101,6 +103,23 @@ public final class GatewaySupervisor implements AutoCloseable {
     public GatewaySupervisor(GatewayApi gatewayApi, Supplier<String> tokenSupplier,
                              long intents, Events events, int[] shard, String botTagBase,
                              ConnectListener connectListener) {
+        this(gatewayApi, tokenSupplier, intents, events, shard, botTagBase, connectListener, null);
+    }
+
+    /**
+     * @param gatewayApi 网关 API
+     * @param tokenSupplier token 供应
+     * @param intents 事件位
+     * @param events 事件总线
+     * @param shard 分片 [index, num]，通常 [0,1]
+     * @param botTagBase 日志标识基底（websocket/appId）
+     * @param connectListener 连接生命周期监听
+     * @param logConfig Bot 级日志配置；null 使用静态默认
+     */
+    public GatewaySupervisor(GatewayApi gatewayApi, Supplier<String> tokenSupplier,
+                             long intents, Events events, int[] shard, String botTagBase,
+                             ConnectListener connectListener,
+                             com.xuanji.qqbot.log.LogConfig logConfig) {
         this.gatewayApi = gatewayApi;
         this.tokenSupplier = tokenSupplier;
         this.intents = intents;
@@ -108,6 +127,7 @@ public final class GatewaySupervisor implements AutoCloseable {
         this.shard = shard;
         this.botTagBase = botTagBase;
         this.connectListener = connectListener;
+        this.logConfig = logConfig;
         this.reconnectScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "Bot-ws-reconnect-timer");
             t.setDaemon(true);
@@ -204,7 +224,7 @@ public final class GatewaySupervisor implements AutoCloseable {
             int retried = attempt.get();
             attempt.set(0);
             everConnected = true;
-            SdkLog.of(log, LogDomain.WS, botTagBase)
+            SdkLog.of(log, LogDomain.WS, botTagBase, logConfig)
                     .field("会话", r.sessionId())
                     .field("seq", r.seq())
                     .field("会话类型", r.fresh() ? "新建" : "续传")
@@ -258,7 +278,7 @@ public final class GatewaySupervisor implements AutoCloseable {
             if (sanitized != 0 && sanitized != intents) {
                 degraded.set(true);
                 intents = sanitized;
-                SdkLog.of(log, LogDomain.WS, botTagBase)
+                SdkLog.of(log, LogDomain.WS, botTagBase, logConfig)
                         .field("close", 4014)
                         .field("降级为", com.xuanji.qqbot.event.Intents.names(sanitized).toString())
                         .errCode(4014, null, "Identify 被拒：带了无权限的 intents。"
@@ -274,7 +294,7 @@ public final class GatewaySupervisor implements AutoCloseable {
         Action action = decide(d.closeCode());
         if (action == Action.STOP) {
             stopped.set(true);
-            SdkLog.of(log, LogDomain.WS, botTagBase)
+            SdkLog.of(log, LogDomain.WS, botTagBase, logConfig)
                     .field("close", d.closeCode())
                     .field("原因", describe(d.closeCode()))
                     .errCode(null, null, "机器人可能已被下架/封禁或鉴权失效，已停止重连，请检查机器人状态与配置")
@@ -328,7 +348,7 @@ public final class GatewaySupervisor implements AutoCloseable {
             }
         }
         long delayMs = backoffMs(n);
-        SdkLog.of(log, LogDomain.WS, botTagBase)
+        SdkLog.of(log, LogDomain.WS, botTagBase, logConfig)
                 .field("第几次", n)
                 .field("等待", delayMs + "ms")
                 .warn("安排重连");

@@ -36,6 +36,8 @@ public final class TokenSource {
     private final String appId;
     private final String appSecret;
     private final Duration margin;
+    /** Bot 级日志配置；null 使用静态默认 */
+    private final com.xuanji.qqbot.log.LogConfig logConfig;
 
     private final Object lock = new Object();
     private volatile AccessToken cached;
@@ -49,11 +51,22 @@ public final class TokenSource {
      * @param options   客户端配置（含 credentials、baseUri、tokenRefreshMargin）
      */
     public TokenSource(Transport transport, QqBotOptions options) {
+        this(transport, options, null);
+    }
+
+    /**
+     * @param transport HTTP 传输
+     * @param options   客户端配置
+     * @param logConfig Bot 级日志配置；null 使用静态默认
+     */
+    public TokenSource(Transport transport, QqBotOptions options,
+                       com.xuanji.qqbot.log.LogConfig logConfig) {
         this.transport = Objects.requireNonNull(transport, "transport");
         this.baseUri = options.baseUri();
         this.appId = options.credentials().appId();
         this.appSecret = options.credentials().appSecret();
         this.margin = options.tokenRefreshMargin();
+        this.logConfig = logConfig;
     }
 
     /**
@@ -97,7 +110,7 @@ public final class TokenSource {
                 retryAfterEpochMs = System.currentTimeMillis() + failureBackoffMs(failureCount);
                 if (current != null && current.isUsable(now, 0)) {
                     long left = current.remainingSeconds(now);
-                    SdkLog.of(log, LogDomain.AUTH, appId)
+                    SdkLog.of(log, LogDomain.AUTH, appId, logConfig)
                             .field("剩余", left + "s")
                             .field("退避", failureBackoffMs(failureCount) + "ms")
                             .errCode(e instanceof ApiException ae && ae.errCode() != 0 ? ae.errCode() : null,
@@ -129,7 +142,7 @@ public final class TokenSource {
 
     private AccessToken fetch() {
         byte[] body = Json.writeBytes(Map.of("appId", appId, "clientSecret", appSecret));
-        SdkLog.Entry entry = SdkLog.of(log, LogDomain.AUTH, appId);
+        SdkLog.Entry entry = SdkLog.of(log, LogDomain.AUTH, appId, logConfig);
         long start = System.nanoTime();
         Transport.RawResponse resp;
         try {

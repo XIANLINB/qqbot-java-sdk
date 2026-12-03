@@ -32,10 +32,17 @@ public final class Events {
     private final EventDeduplicator deduplicator = new EventDeduplicator();
     /** 事件拦截器链（按 order 升序） */
     private final List<EventInterceptor> interceptors = new CopyOnWriteArrayList<>();
+    /** 已提交但尚未执行完的事件数（含排队）；用于优雅停机 drain */
+    private final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
+    private final Object idleLock = new Object();
+    /** 当前线程是否正在执行事件回调（避免 handler 内 close 时等待自己） */
+    private final ThreadLocal<Boolean> inEventThread = new ThreadLocal<>();
     /** 日志与事件来源标识，如 websocket/1905134745/落落 */
     private volatile String botTag = "";
     /** 是否打印原始报文（yml: xuanji.debug.raw-payload），默认关闭，避免消息正文/openid 落盘 */
     private volatile boolean logRawPayload = false;
+    /** Bot 级日志配置；null 表示使用 SdkLog 静态默认 */
+    private volatile com.xuanji.qqbot.log.LogConfig logConfig;
 
     /**
      * @param executor 事件回调线程池；null 表示调用线程同步执行
@@ -49,8 +56,19 @@ public final class Events {
      * @param subscriptions 运行时订阅开关
      */
     public Events(Executor executor, Subscriptions subscriptions) {
+        this(executor, subscriptions, null);
+    }
+
+    /**
+     * @param executor      事件回调线程池；null 表示调用线程同步执行
+     * @param subscriptions 运行时订阅开关
+     * @param logConfig     Bot 级日志配置；null 使用静态默认
+     */
+    public Events(Executor executor, Subscriptions subscriptions,
+                  com.xuanji.qqbot.log.LogConfig logConfig) {
         this.executor = executor;
         this.subscriptions = subscriptions == null ? new Subscriptions() : subscriptions;
+        this.logConfig = logConfig;
     }
 
     /**
@@ -83,6 +101,22 @@ public final class Events {
      */
     public void setLogRawPayload(boolean enabled) {
         this.logRawPayload = enabled;
+    }
+
+    /**
+     * 设置 Bot 级日志配置。
+     *
+     * @param config 配置；null 表示回退静态默认
+     */
+    public void setLogConfig(com.xuanji.qqbot.log.LogConfig config) {
+        this.logConfig = config;
+    }
+
+    /**
+     * @return Bot 级日志配置，可能为 null
+     */
+    public com.xuanji.qqbot.log.LogConfig logConfig() {
+        return logConfig;
     }
 
     /**
@@ -143,7 +177,20 @@ public final class Events {
         if (event == null) {
             return;
         }
-        Runnable task = () -> runChain(event);
+        pending.incrementAndGet();
+        Runnable task = () -> {
+            inEventThread.set(Boolean.TRUE);
+            try {
+                runChain(event);
+            } finally {
+                inEventThread.remove();
+                if (pending.decrementAndGet() == 0) {
+                    synchronized (idleLock) {
+                        idleLock.notifyAll();
+                    }
+                }
+            }
+        };
         if (executor == null) {
             task.run();
             return;
@@ -152,12 +199,51 @@ public final class Events {
             executor.execute(task);
         } catch (RuntimeException e) {
             // 线程池已满或已关闭：改在当前线程同步执行，保证事件不丢（代价是收包变慢）
-            SdkLog.of(log, LogDomain.IN, botTag)
+            SdkLog.of(log, LogDomain.IN, botTag, logConfig)
                     .field("事件", event.type())
                     .field("异常", e.getClass().getSimpleName())
                     .warn("事件排队失败", "改在当前线程执行，会造成收包变慢");
             task.run();
         }
+    }
+
+    /**
+     * 等待已提交事件执行完（优雅停机用）。
+     *
+     * @param timeout 最长等待
+     * @return true 表示已清空；false 表示超时仍有事件在跑/排队
+     */
+    public boolean awaitIdle(java.time.Duration timeout) {
+        long deadline = System.nanoTime() + Math.max(0, timeout.toNanos());
+        synchronized (idleLock) {
+            while (pending.get() > 0) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    return false;
+                }
+                try {
+                    idleLock.wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /**
+     * @return 当前线程是否正在执行事件回调
+     */
+    public boolean isInEventThread() {
+        return Boolean.TRUE.equals(inEventThread.get());
+    }
+
+    /**
+     * @return 已提交未完成的事件数（监控/诊断用）
+     */
+    public int pendingEvents() {
+        return pending.get();
     }
 
     /**
@@ -287,7 +373,7 @@ public final class Events {
         try {
             c.accept(event);
         } catch (Exception ex) {
-            SdkLog.of(log, LogDomain.IN, botTag)
+            SdkLog.of(log, LogDomain.IN, botTag, logConfig)
                     .field("事件", event.type())
                     .field("异常", ex.getClass().getSimpleName())
                     .exception(ex)
@@ -333,7 +419,7 @@ public final class Events {
             dispatchEnvelope0(type, d, envelopeId, rawEnvelope);
         } catch (RuntimeException e) {
             // 兜底：任何解析/分发异常都不能抛回收包线程，否则会断连或让 webhook 回 5xx
-            SdkLog.of(log, LogDomain.IN, botTag)
+            SdkLog.of(log, LogDomain.IN, botTag, logConfig)
                     .field("事件", type)
                     .exception(e)
                     .error("事件分发");
@@ -346,7 +432,7 @@ public final class Events {
         // 原始报文单独一行（不拼进业务行，避免超长）；受 xuanji.debug.raw-payload 控制
         if (logRawPayload && rawEnvelope != null && !isSession) {
             log.info("[RAW][IN][{}][{}] {}", botTag, name == null ? type : name,
-                    SdkLog.rawJson(compact(rawEnvelope)));
+                    SdkLog.rawJson(compact(rawEnvelope), rawMaxLength()));
         }
         // 本地订阅：已取消订阅的事件不再分发给业务（协议层是否推送由 intents 决定）
         if (!subscriptions.shouldProcess(type)) {
@@ -386,7 +472,7 @@ public final class Events {
         log.info("[IN][{}][{}]{}{}", botTag, name, kv, typePreview(event));
         long start = System.nanoTime();
         dispatch(event);
-        SdkLog.of(log, LogDomain.IN, botTag)
+        SdkLog.of(log, LogDomain.IN, botTag, logConfig)
                 .field("事件", name)
                 .field("消息ID", event.messageId())
                 .cost((System.nanoTime() - start) / 1_000_000L)
@@ -446,6 +532,12 @@ public final class Events {
         }
     }
 
+    /** @return 当前生效的原始报文截断长度 */
+    private int rawMaxLength() {
+        com.xuanji.qqbot.log.LogConfig c = logConfig;
+        return c == null ? SdkLog.rawMaxLength() : c.rawMaxLength();
+    }
+
     private static boolean isChannelEventType(String type) {
         if (type == null) {
             return false;
@@ -474,12 +566,12 @@ public final class Events {
         }
         try {
             Event event = switch (type) {
-                case EventType.C2C_MESSAGE_CREATE -> withEnvelope(
-                        Json.mapper().treeToValue(d, C2cMessageCreate.class), envelopeId, type);
-                case EventType.GROUP_AT_MESSAGE_CREATE -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupAtMessageCreate.class), envelopeId, type);
-                case EventType.GROUP_MESSAGE_CREATE -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupMessageCreate.class), envelopeId, type);
+                case EventType.C2C_MESSAGE_CREATE ->
+                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toC2c(envelopeId);
+                case EventType.GROUP_AT_MESSAGE_CREATE ->
+                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroupAt(envelopeId);
+                case EventType.GROUP_MESSAGE_CREATE ->
+                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroup(envelopeId);
                 case EventType.GROUP_ADD_ROBOT -> withEnvelope(
                         Json.mapper().treeToValue(d, GroupAddRobot.class), envelopeId, type);
                 case EventType.GROUP_DEL_ROBOT -> withEnvelope(
