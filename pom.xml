@@ -43,12 +43,12 @@
         <slf4j.version>2.0.16</slf4j.version>
         <junit.version>5.11.4</junit.version>
         <bouncycastle.version>1.78.1</bouncycastle.version>
-        <spring-boot.version>3.5.0</spring-boot.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <!-- Boot 3 健康接口只在编译期需要；显式固定，避免 -Dspring-boot.version=4.x 时
              整个 Boot 3 适配类因缺少 org.springframework.boot.actuate.health 而编译失败 -->
-        <spring-boot3.version>3.5.0</spring-boot3.version>
+        <spring-boot3.version>4.2.0</spring-boot3.version>
         <!-- Boot 4 健康检查适配类只用它编译（spring-boot-health 从 Boot 4 才开始存在） -->
-        <spring-boot4-health.version>4.0.10</spring-boot4-health.version>
+        <spring-boot4-health.version>4.2.0</spring-boot4-health.version>
         <!-- maven-gpg-plugin 从环境变量读取口令；keyname 可用 -Dgpg.keyname 覆盖 -->
         <gpg.passphrase>${env.MAVEN_GPG_PASSPHRASE}</gpg.passphrase>
         <gpg.keyname>797BEB17E74F015C3288FEAA51C2C4203DAD7050</gpg.keyname>
