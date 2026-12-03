@@ -36,6 +36,7 @@ public final class ProactiveThrottle {
 
     private final ProactiveLimits limits;
     private final Clock clock;
+    private final ProactiveQuotaStore store;
     private final Map<String, Bucket> buckets = new HashMap<>();
 
     /**
@@ -57,8 +58,18 @@ public final class ProactiveThrottle {
      * @param clock  时钟（测试用）
      */
     public ProactiveThrottle(ProactiveLimits limits, Clock clock) {
+        this(limits, clock, null);
+    }
+
+    /**
+     * @param limits 配额
+     * @param clock  时钟
+     * @param store  外部配额存储（Redis/DB）；null 使用内存表
+     */
+    public ProactiveThrottle(ProactiveLimits limits, Clock clock, ProactiveQuotaStore store) {
         this.limits = limits;
         this.clock = clock;
+        this.store = store;
     }
 
     /**
@@ -69,6 +80,9 @@ public final class ProactiveThrottle {
      * @return 是否放行
      */
     public synchronized boolean tryAcquire(Scope scope, String openid) {
+        if (store != null) {
+            return store.tryAcquire(scope, openid, clock.millis(), limits);
+        }
         String key = key(scope, openid);
         Bucket bucket = bucket(key);
         if (bucket.window.size() >= limits.relationQpm()) {
@@ -99,6 +113,9 @@ public final class ProactiveThrottle {
      * @return 毫秒；0 表示现在可发
      */
     public synchronized long retryAfterMillis(Scope scope, String openid) {
+        if (store != null) {
+            return store.retryAfterMillis(scope, openid, clock.millis(), limits);
+        }
         Bucket bucket = bucket(key(scope, openid));
         if (bucket.dayCount >= limits.relationDailyLimit()) {
             return -1L;
@@ -168,6 +185,9 @@ public final class ProactiveThrottle {
      * @return 该关系今日已发送条数
      */
     public synchronized int sentToday(Scope scope, String openid) {
+        if (store != null) {
+            return store.sentToday(scope, openid);
+        }
         return bucket(key(scope, openid)).dayCount;
     }
 
@@ -175,6 +195,10 @@ public final class ProactiveThrottle {
      * 清空全部计数（多实例共享配额、或重启后需要重置时手动调用）。
      */
     public synchronized void reset() {
+        if (store != null) {
+            store.reset();
+            return;
+        }
         buckets.clear();
     }
 

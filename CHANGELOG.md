@@ -91,7 +91,8 @@
 - **消息事件防腐层试点**：群/单聊三类消息先解析到内部 `MessagePayload`，再映射为公共事件 record；
   平台字段变化只改内部模型与映射，不再直接冲击公共 API。
 - **扩展点**：`DedupStore`（跨实例事件去重）、`MsgSeqStore`（跨实例 msg_seq）、
-  `Page` / `PageIterator`（统一分页，已接线群成员/黑名单/入群申请）、`model.id` 强类型 ID。
+  `ProactiveQuotaStore`（跨实例主动配额）、`Page` / `PageIterator`（统一分页，
+  已接线群成员/黑名单/入群申请）、`model.id` 强类型 ID。
 - **能力门面继续下沉**：回复、被动/主动消息、流式、输入中、富媒体已迁移到 `Messaging` / `MediaActions`，
   `Bot` 保留兼容委托。
 - **消息/成员域防腐层**：群/单聊消息与群成员事件先解析到内部 payload，再映射公共 record。
@@ -100,7 +101,7 @@
 
 ### 测试与文档
 
-- 测试增至 **235 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+- 测试增至 **236 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
   TokenSource 刷新失败单飞、去重跨类型/外部存储、频道 Markdown、Builder executor、MsgSeq 有界、
   非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
   readiness 状态映射、Bot 级日志配置、分页迭代器、Webhook 重放拒绝等用例。

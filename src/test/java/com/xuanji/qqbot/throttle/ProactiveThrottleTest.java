@@ -109,4 +109,37 @@ class ProactiveThrottleTest {
         assertThrows(RateLimitException.class,
                 () -> t.acquire(Scope.GROUP, "G1", Duration.ofMillis(50)));
     }
+
+    @Test
+    void supportsExternalQuotaStore() {
+        int[] calls = {0};
+        ProactiveQuotaStore store = new ProactiveQuotaStore() {
+            @Override
+            public boolean tryAcquire(Scope scope, String openid, long nowMillis, ProactiveLimits limits) {
+                calls[0]++;
+                return true;
+            }
+
+            @Override
+            public long retryAfterMillis(Scope scope, String openid, long nowMillis, ProactiveLimits limits) {
+                return 0;
+            }
+
+            @Override
+            public int sentToday(Scope scope, String openid) {
+                return 0;
+            }
+
+            @Override
+            public void reset() {
+                calls[0] = 0;
+            }
+        };
+        ProactiveThrottle throttle = new ProactiveThrottle(
+                ProactiveLimits.relationOnly(), new MutableClock(), store);
+        assertTrue(throttle.tryAcquire(Scope.GROUP, "G1"));
+        assertEquals(1, calls[0]);
+        throttle.reset();
+        assertEquals(0, calls[0]);
+    }
 }
