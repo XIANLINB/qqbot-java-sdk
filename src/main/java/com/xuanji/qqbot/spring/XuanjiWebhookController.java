@@ -29,15 +29,38 @@ public class XuanjiWebhookController {
 
     private final BotRegistry registry;
     private final boolean allowValidation;
+    private final boolean requireJsonContentType;
+    private final boolean requireCallbackUa;
+    private final int rateLimitQpm;
+    private final java.util.Set<String> allowedIps;
     private final Map<String, WebhookCodec> codecs = new ConcurrentHashMap<>();
+    private final Map<String, java.util.Deque<Long>> rateBuckets = new ConcurrentHashMap<>();
 
     /**
      * @param registry        多机器人注册表
      * @param allowValidation 是否允许应答 op=13 回调地址验证；初始化完成后可关闭
      */
     public XuanjiWebhookController(BotRegistry registry, boolean allowValidation) {
+        this(registry, allowValidation, true, false, 0, java.util.Set.of());
+    }
+
+    /**
+     * @param registry            多机器人注册表
+     * @param allowValidation     是否允许 op=13
+     * @param requireJsonContentType 是否要求 application/json
+     * @param requireCallbackUa   是否要求 QQBot-Callback UA
+     * @param rateLimitQpm        每机器人每分钟回调上限；0=不限
+     * @param allowedIps          允许的来源 IP；空=不限
+     */
+    public XuanjiWebhookController(BotRegistry registry, boolean allowValidation,
+                                   boolean requireJsonContentType, boolean requireCallbackUa,
+                                   int rateLimitQpm, java.util.Set<String> allowedIps) {
         this.registry = registry;
         this.allowValidation = allowValidation;
+        this.requireJsonContentType = requireJsonContentType;
+        this.requireCallbackUa = requireCallbackUa;
+        this.rateLimitQpm = Math.max(0, rateLimitQpm);
+        this.allowedIps = allowedIps == null ? java.util.Set.of() : java.util.Set.copyOf(allowedIps);
     }
 
     /**
@@ -49,6 +72,26 @@ public class XuanjiWebhookController {
     public void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
             response.setStatus(405);
+            return;
+        }
+        if (requireJsonContentType) {
+            String contentType = request.getContentType();
+            if (contentType == null
+                    || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+                response.setStatus(415);
+                return;
+            }
+        }
+        if (requireCallbackUa) {
+            String ua = request.getHeader("User-Agent");
+            if (ua == null || !ua.contains("QQBot-Callback")) {
+                response.setStatus(403);
+                return;
+            }
+        }
+        if (!allowedIps.isEmpty() && !allowedIps.contains(request.getRemoteAddr())) {
+            log.warn("[xuanji] webhook 来源 IP 不在白名单: {}", request.getRemoteAddr());
+            response.setStatus(403);
             return;
         }
         if (request.getContentLengthLong() > MAX_BODY_BYTES) {
@@ -72,6 +115,11 @@ public class XuanjiWebhookController {
         }
         WebhookCodec codec = codecs.computeIfAbsent(entry.appId(),
                 k -> WebhookCodec.of(entry.appSecret()));
+        if (!rateAllowed(entry.appId())) {
+            log.warn("[{}][webhook] 回调超过本地限流 {} qpm", entry.tag(), rateLimitQpm);
+            response.setStatus(429);
+            return;
+        }
 
         // op=13 回调地址验证：
         //   1. 必须显式带 X-Bot-Appid（官方请求一定带），不能靠"仅一台 webhook"兜底；
@@ -100,9 +148,9 @@ public class XuanjiWebhookController {
             writeJson(response, 200, resp);
             return;
         }
-        // Ed25519 验签：普通事件必须先验签，再解析/分发
-        if (!codec.verify(signature, timestamp, rawBody)) {
-            log.warn("[{}][webhook] 验签失败 path={}", entry.tag(), request.getRequestURI());
+        // Ed25519 验签：普通事件必须先验签，再解析/分发；verifyOnce 额外拒绝窗口内重放
+        if (!codec.verifyOnce(signature, timestamp, rawBody)) {
+            log.warn("[{}][webhook] 验签失败或重放 path={}", entry.tag(), request.getRequestURI());
             response.setStatus(401);
             return;
         }
@@ -116,6 +164,26 @@ public class XuanjiWebhookController {
                     .error("webhook 事件分发");
         }
         writeJson(response, 200, WebhookCodec.callbackAck());
+    }
+
+    private boolean rateAllowed(String appId) {
+        if (rateLimitQpm <= 0) {
+            return true;
+        }
+        long now = System.currentTimeMillis();
+        long cutoff = now - 60_000L;
+        java.util.Deque<Long> window = rateBuckets.computeIfAbsent(appId,
+                k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && window.peekFirst() <= cutoff) {
+                window.pollFirst();
+            }
+            if (window.size() >= rateLimitQpm) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
     }
 
     private static void writeJson(HttpServletResponse response, int status, Object body) throws IOException {

@@ -143,9 +143,27 @@ final class XuanjiEventBindings {
                 int flags = c.ignoreCase()
                         ? java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE
                         : 0;
-                yield java.util.regex.Pattern.compile(pattern, flags).matcher(raw).matches();
+                yield compiled(pattern, flags).matcher(raw).matches();
             }
         };
+    }
+
+    /** 正则缓存：避免每条消息为同一 @Command 重复 compile；上限保护防止动态 pattern 泄漏。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.regex.Pattern> PATTERNS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int MAX_PATTERNS = 1024;
+
+    private static java.util.regex.Pattern compiled(String pattern, int flags) {
+        String key = flags + ":" + pattern;
+        java.util.regex.Pattern cached = PATTERNS.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        if (PATTERNS.size() >= MAX_PATTERNS) {
+            PATTERNS.clear();
+        }
+        return PATTERNS.computeIfAbsent(key,
+                k -> java.util.regex.Pattern.compile(pattern, flags));
     }
 
     private static boolean startsWith(String s, String p, boolean ignoreCase) {

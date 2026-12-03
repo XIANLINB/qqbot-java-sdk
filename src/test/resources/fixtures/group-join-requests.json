@@ -1,4 +1,20 @@
 {
-  "list": [],
-  "next_cursor": ""
+  "list": [
+    {
+      "join_request_id": "JR1",
+      "risk_tips": null,
+      "union_openid": "U1",
+      "member_openid": "U1",
+      "username": "tester",
+      "apply_at": "2026-12-03T10:00:00+08:00",
+      "apply_source": "self_apply",
+      "invited_by": null,
+      "bot": false,
+      "verify_info": {
+        "method": "verify_message",
+        "verify_message": "hello"
+      }
+    }
+  ],
+  "next_cursor": "next-page"
 }

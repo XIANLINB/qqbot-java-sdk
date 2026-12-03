@@ -27,6 +27,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
@@ -94,7 +95,7 @@ class RealPayloadFixturesTest {
     @Test
     void pinsAreMessageIdsNotMessages() throws Exception {
         List<String> pins = new ChannelApi(call("pins-message-ids.json")).pins("C1");
-        assertEquals(List.of(), pins);
+        assertEquals(List.of("M1", "M2"), pins);
     }
 
     /** 素材列表：total 是字符串，images 里带 created_at/expires_at 字符串。 */
@@ -130,7 +131,11 @@ class RealPayloadFixturesTest {
     void joinRequestPageIsParsed() throws Exception {
         JoinRequestPage page = new GroupAdminApi(call("group-join-requests.json"))
                 .listJoinRequests("G1", null, 10);
-        assertEquals(List.of(), page.list());
+        assertEquals(1, page.list().size());
+        assertEquals("JR1", page.list().get(0).joinRequestId());
+        assertEquals("tester", page.list().get(0).username());
+        assertTrue(page.list().get(0).isSelfApply());
+        assertEquals("next-page", page.nextCursor());
     }
 
     /** 指令面板：只有 is_end 也要能解析。 */

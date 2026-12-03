@@ -667,9 +667,11 @@ public final class ApiCall {
         String traceId = raw.header("X-Tps-trace-ID");
 
         if (status == 204) {
-            if (type == Void.class || type == Transport.RawResponse.class) {
-                return (T) (type == Void.class ? null : raw);
+            if (type == Transport.RawResponse.class) {
+                return (T) raw;
             }
+            // 204 对所有业务类型都表示"成功且无响应体"，不应再走空 body 的 UNKNOWN 分支。
+            return null;
         }
 
         ErrorBody err = null;
@@ -767,7 +769,14 @@ public final class ApiCall {
      * @return 编码结果
      */
     public static String pathEncode(String segment) {
-        return URLEncoder.encode(segment, StandardCharsets.UTF_8);
+        if (segment == null) {
+            throw new IllegalArgumentException("路径段不能为空");
+        }
+        if (segment.equals(".") || segment.equals("..")) {
+            throw new IllegalArgumentException("路径段不能是 . 或 ..");
+        }
+        // URLEncoder 是表单编码，空格会变成 '+'；在 path segment 里 '+' 是字面量，必须还原为 %20。
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     /**

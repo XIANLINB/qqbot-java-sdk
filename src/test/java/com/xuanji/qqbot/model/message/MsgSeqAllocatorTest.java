@@ -99,4 +99,13 @@ class MsgSeqAllocatorTest {
         org.junit.jupiter.api.Assertions.assertTrue(allocator.size() <= 64,
                 "msg_seq 分配器必须有界，实际=" + allocator.size());
     }
+
+    @Test
+    void supportsExternalStore() {
+        java.util.concurrent.atomic.AtomicInteger counter = new java.util.concurrent.atomic.AtomicInteger();
+        MsgSeqAllocator allocator = new MsgSeqAllocator(id -> counter.incrementAndGet());
+        assertEquals(1, allocator.next("M1"));
+        assertEquals(2, allocator.next("M1"));
+        assertEquals(2, counter.get());
+    }
 }

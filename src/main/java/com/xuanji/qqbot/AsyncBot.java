@@ -9,9 +9,13 @@ import com.xuanji.qqbot.model.message.PostMessage;
 import com.xuanji.qqbot.event.Event;
 
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -24,6 +28,8 @@ import java.util.function.Supplier;
  * 线程池默认 8 线程（守护线程，命名 {@code qqbot-async-N}），由 {@link Bot#close()} 统一关闭。
  */
 public final class AsyncBot implements AutoCloseable {
+    /** 有界队列：异步只是编排工具，不能成为无界内存缓冲。 */
+    private static final int QUEUE_CAPACITY = 1000;
     private final Bot bot;
     private final ExecutorService pool;
 
@@ -31,11 +37,12 @@ public final class AsyncBot implements AutoCloseable {
         this.bot = bot;
         AtomicInteger idx = new AtomicInteger();
         int n = Math.max(1, poolSize);
-        this.pool = Executors.newFixedThreadPool(n, r -> {
+        this.pool = new ThreadPoolExecutor(n, n, 60L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(QUEUE_CAPACITY), r -> {
             Thread t = new Thread(r, "qqbot-async-" + idx.incrementAndGet());
             t.setDaemon(true);
             return t;
-        });
+        }, new ThreadPoolExecutor.AbortPolicy());
     }
 
     /**
@@ -53,7 +60,26 @@ public final class AsyncBot implements AutoCloseable {
      * @return 异步结果
      */
     public <T> CompletableFuture<T> supply(Supplier<T> call) {
-        return CompletableFuture.supplyAsync(call, pool);
+        try {
+            return CompletableFuture.supplyAsync(call, pool);
+        } catch (RejectedExecutionException e) {
+            // 有界队列满：明确失败，不静默排队到 OOM
+            return CompletableFuture.failedFuture(
+                    new com.xuanji.qqbot.exception.QqBotException("异步任务队列已满", e));
+        }
+    }
+
+    /**
+     * 提交任意阻塞调用并设置超时。
+     *
+     * @param call    调用
+     * @param timeout 超时时间
+     * @param <T>     返回类型
+     * @return 异步结果；超时后 future 以 TimeoutException 完成
+     */
+    public <T> CompletableFuture<T> supply(Supplier<T> call, Duration timeout) {
+        CompletableFuture<T> future = supply(call);
+        return timeout == null ? future : future.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /**

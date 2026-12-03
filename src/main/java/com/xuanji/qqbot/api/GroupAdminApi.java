@@ -88,6 +88,10 @@ public final class GroupAdminApi {
     public BatchRemoveMembersResult batchRemoveMembers(String groupOpenid, List<String> memberOpenids, boolean addToBlacklist) {
         require(groupOpenid, "groupOpenid");
         Objects.requireNonNull(memberOpenids, "memberOpenids");
+        if (memberOpenids.isEmpty() || memberOpenids.size() > 20) {
+            throw new IllegalArgumentException("批量移除成员一次需要 1~20 个 member_openid，实际 "
+                    + memberOpenids.size());
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("member_openids", memberOpenids);
         body.put("add_to_member_blacklist", addToBlacklist);

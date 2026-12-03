@@ -13,7 +13,7 @@ import java.util.Map;
  * 判定规则：
  * <ul>
  *   <li>任一台 {@code CONNECTED} 或 {@code WEBHOOK} → {@code UP}</li>
- *   <li>全部在 {@code CONNECTING/RECONNECTING} → {@code RECOVERING}（自定义状态，可配 actuator 分组）</li>
+ *   <li>全部在 {@code CONNECTING/RECONNECTING} → {@code OUT_OF_SERVICE}（标准状态，HTTP 503）</li>
  *   <li>有 {@code CLOSED}（被封禁/鉴权失效停止重连） → {@code DOWN}</li>
  *   <li>没有配置机器人 → {@code UNKNOWN}</li>
  * </ul>
@@ -63,7 +63,7 @@ final class BotHealthSnapshot {
         }
         // 只要有一台进入 CLOSED（封禁/鉴权失效/停止重连），整体就不能报 UP：
         // 否则多机器人场景下，一台正常会掩盖另一台已经永久离线。
-        String status = anyClosed ? "DOWN" : anyHealthy ? "UP" : "RECOVERING";
+        String status = anyClosed ? "DOWN" : anyHealthy ? "UP" : "OUT_OF_SERVICE";
         return new BotHealthSnapshot(status, details);
     }
 
@@ -106,7 +106,7 @@ final class BotHealthSnapshot {
     }
 
     /**
-     * @return 状态名：UP / DOWN / RECOVERING / UNKNOWN
+     * @return 状态名：UP / DOWN / OUT_OF_SERVICE / UNKNOWN
      */
     String status() {
         return status;

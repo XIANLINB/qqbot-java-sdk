@@ -15,6 +15,9 @@
   op=13 必须显式带 `X-Bot-Appid` 并受 `xuanji.webhook.allow-validation` 控制；
   webhook 请求体限制 1MB。
 - **原始报文默认关闭**：避免消息正文、openid、msg_id 默认以 INFO 落盘；开启时仍受截断保护。
+- **Webhook 入口硬化**：验签窗口内防重放（`verifyOnce`）、每机器人回调限流、IP 白名单、
+  Content-Type/UA 校验、1MB 请求体上限。
+- **HTTP 响应体上限**：普通 OpenAPI 响应限制 2MB，防止异常/恶意响应打满堆；`baseUri` 强制 HTTPS。
 
 ### 修复
 
@@ -46,6 +49,7 @@
 ### 资源与性能
 
 - `MsgSeqAllocator`、`ProactiveThrottle` 改为 TTL/容量上限，长跑不再无界增长。
+- `AsyncBot` 改有界队列（1000），队列满明确失败；新增带超时的 `supply(call, timeout)`。
 - 本地文件分片上传改为流式读取 + 流式摘要（不再 `readAllBytes` 200MB）。
 - 主通道与媒体通道共享一个 `HttpClient`；WS 网关跨重连复用 client，并尽力关闭。
 
@@ -84,14 +88,17 @@
   与 OpenAPI 同通道；测试可统一拦截，`ApiCall` 新增 `transport()` 访问器。
 - **消息事件防腐层试点**：群/单聊三类消息先解析到内部 `MessagePayload`，再映射为公共事件 record；
   平台字段变化只改内部模型与映射，不再直接冲击公共 API。
+- **扩展点**：`DedupStore`（跨实例事件去重）、`MsgSeqStore`（跨实例 msg_seq）、
+  `Page` / `PageIterator`（统一分页）、`model.id` 强类型 ID。
+- **能力门面继续下沉**：回复、主动消息、流式、输入中已迁移到 `Messaging`，`Bot` 保留兼容委托。
 - **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`；本轮修复 mvnw 执行位、GPG 误签名与 Boot 4 编译问题。
 
 ### 测试与文档
 
-- 测试增至 **225 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
-  TokenSource 刷新失败单飞、去重跨类型、频道 Markdown、Builder executor、MsgSeq 有界、
+- 测试增至 **235 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+  TokenSource 刷新失败单飞、去重跨类型/外部存储、频道 Markdown、Builder executor、MsgSeq 有界、
   非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
-  readiness 状态映射、Bot 级日志配置等用例。
+  readiness 状态映射、Bot 级日志配置、分页迭代器、Webhook 重放拒绝等用例。
 - README 修正：版本号、49 类事件、`subscribe-all` 推荐集合、raw payload 默认关闭、
   `allow-validation` 与 retry/observability 配置。
 

@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 被动回复窗口最长 60 分钟，因此这里按 TTL + 容量上限回收：
  * 过期的 msg_id 不会再被回复，持续保留只会让长跑实例内存单调增长。
  */
-public final class MsgSeqAllocator {
+public final class MsgSeqAllocator implements MsgSeqStore {
     /** 被动回复窗口：60 分钟；超过该时间未再使用的 msg_id 可以安全淘汰。 */
     private static final long TTL_MILLIS = 60 * 60 * 1000L;
     /** 最多保留的 msg_id 数；超过后先清过期，再按最久未使用淘汰 1/4。 */
@@ -18,12 +18,21 @@ public final class MsgSeqAllocator {
     private final ConcurrentHashMap<String, Entry> map = new ConcurrentHashMap<>();
     private final long ttlMillis;
     private final int maxEntries;
+    /** 外部存储；null 使用内存表 */
+    private final MsgSeqStore external;
 
     /**
      * 默认 TTL 60 分钟、最多 8192 个 msg_id。
      */
     public MsgSeqAllocator() {
-        this(TTL_MILLIS, MAX_ENTRIES);
+        this(TTL_MILLIS, MAX_ENTRIES, null);
+    }
+
+    /**
+     * @param external 外部存储（Redis/JDBC）
+     */
+    public MsgSeqAllocator(MsgSeqStore external) {
+        this(TTL_MILLIS, MAX_ENTRIES, external);
     }
 
     /**
@@ -31,8 +40,18 @@ public final class MsgSeqAllocator {
      * @param maxEntries 最大条目数
      */
     public MsgSeqAllocator(long ttlMillis, int maxEntries) {
+        this(ttlMillis, maxEntries, null);
+    }
+
+    /**
+     * @param ttlMillis  记录保留时长（毫秒）
+     * @param maxEntries 最大条目数
+     * @param external   外部存储；null 使用内存表
+     */
+    public MsgSeqAllocator(long ttlMillis, int maxEntries, MsgSeqStore external) {
         this.ttlMillis = Math.max(ttlMillis, 1000L);
         this.maxEntries = Math.max(maxEntries, 64);
+        this.external = external;
     }
 
     /**
@@ -44,6 +63,9 @@ public final class MsgSeqAllocator {
     public int next(String msgId) {
         if (msgId == null || msgId.isBlank()) {
             return 1;
+        }
+        if (external != null) {
+            return external.next(msgId);
         }
         long now = System.currentTimeMillis();
         Entry entry = map.compute(msgId, (k, old) -> old == null

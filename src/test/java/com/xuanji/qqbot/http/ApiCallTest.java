@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,5 +74,19 @@ class ApiCallTest {
         RateLimitException ex = assertThrows(RateLimitException.class,
                 () -> call.get("/x", String.class));
         assertEquals(2000L, ex.retryAfterMillis());
+    }
+
+    @Test
+    void noContentReturnsNullForBusinessType() {
+        FakeTransport t = new FakeTransport();
+        t.responses.add(new Transport.RawResponse(204, Map.of(), new byte[0]));
+        ApiCall call = new ApiCall(t, URI.create("https://api.bot.qq.com"), () -> "T");
+        assertNull(call.get("/x", String.class));
+    }
+
+    @Test
+    void pathEncodingUsesRfc3986AndRejectsTraversal() {
+        assertEquals("a%20b", ApiCall.pathEncode("a b"));
+        assertThrows(IllegalArgumentException.class, () -> ApiCall.pathEncode(".."));
     }
 }

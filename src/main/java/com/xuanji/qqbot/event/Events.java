@@ -29,7 +29,7 @@ public final class Events {
     private final List<Consumer<? super Event>> anyListeners = new CopyOnWriteArrayList<>();
     private final Map<String, List<Consumer<? super Event>>> byType = new ConcurrentHashMap<>();
     private final Map<Class<?>, List<Consumer<? super Event>>> byClass = new ConcurrentHashMap<>();
-    private final EventDeduplicator deduplicator = new EventDeduplicator();
+    private volatile EventDeduplicator deduplicator = new EventDeduplicator();
     /** 事件拦截器链（按 order 升序） */
     private final List<EventInterceptor> interceptors = new CopyOnWriteArrayList<>();
     /** 已提交但尚未执行完的事件数（含排队）；用于优雅停机 drain */
@@ -76,6 +76,15 @@ public final class Events {
      */
     public Subscriptions subscriptions() {
         return subscriptions;
+    }
+
+    /**
+     * 替换去重实现（如跨实例 Redis/JDBC）。
+     *
+     * @param deduplicator 去重器；null 恢复默认内存实现
+     */
+    public void setDeduplicator(EventDeduplicator deduplicator) {
+        this.deduplicator = deduplicator == null ? new EventDeduplicator() : deduplicator;
     }
 
     /**

@@ -40,7 +40,12 @@ public class XuanjiWebhookAutoConfiguration {
     @ConditionalOnMissingBean
     public XuanjiWebhookController xuanjiWebhookController(BotRegistry registry,
                                                            XuanjiProperties props) {
-        return new XuanjiWebhookController(registry, props.getWebhook().isAllowValidation());
+        XuanjiProperties.Webhook webhook = props.getWebhook();
+        return new XuanjiWebhookController(registry, webhook.isAllowValidation(),
+                webhook.isRequireJsonContentType(), webhook.isRequireCallbackUa(),
+                webhook.getRateLimitQpm(),
+                webhook.getAllowedIps() == null ? java.util.Set.of()
+                        : new java.util.LinkedHashSet<>(webhook.getAllowedIps()));
     }
 
     /**

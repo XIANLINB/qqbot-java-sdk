@@ -274,6 +274,10 @@ long bits = bot.intents();
 | `xuanji.bots[].path` | — | webhook 回调路径，`mode: webhook` 必配 |
 | `xuanji.webhook.path` | — | 全局回调路径兜底（旧单机器人写法默认 `/xuanji/webhook`） |
 | `xuanji.webhook.allow-validation` | `true` | 是否应答 op=13 地址验证；配置完成后可关 |
+| `xuanji.webhook.rate-limit-qpm` | `0` | 每机器人每分钟回调上限；0=不限 |
+| `xuanji.webhook.allowed-ips` | 空 | 回调来源 IP 白名单；空=不限 |
+| `xuanji.webhook.require-json-content-type` | `true` | 是否要求 `application/json` |
+| `xuanji.webhook.require-callback-ua` | `false` | 是否要求 `User-Agent: QQBot-Callback` |
 | `xuanji.event.pool-size` | `8` | 共享事件池线程数；`0`=收包线程同步执行 |
 | `xuanji.event.queue-capacity` | `2000` | 排队上限，满则丢弃并告警 |
 | `xuanji.media.connect-timeout` | `60s` | 富媒体上传连接超时 |

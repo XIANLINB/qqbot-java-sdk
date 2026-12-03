@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +22,9 @@ import java.util.regex.Pattern;
  */
 public final class WebhookCodec {
     private final String appSecret;
+    /** 已用过的签名（timestamp+signature），用于窗口内防重放 */
+    private final Map<String, Long> usedSignatures = new ConcurrentHashMap<>();
+    private static final int MAX_USED_SIGNATURES = 20_000;
 
     /**
      * 回调时间戳容差：请求时间与当前时间相差超过 ±10 分钟即视为过期/重放，直接拒绝。
@@ -162,6 +166,30 @@ public final class WebhookCodec {
         }
         byte[] msg = concat(timestamp.getBytes(StandardCharsets.UTF_8), rawBody);
         return Ed25519.verifyWithSecret(appSecret, msg, sig);
+    }
+
+    /**
+     * 验签 + 窗口内防重放：同一 timestamp + signature 只接受一次。
+     * <p>
+     * 平台在 10 分钟窗口内重放同一请求时，签名本身仍然合法；HTTP 层配合此方法拒绝。
+     *
+     * @param signatureHex 签名
+     * @param timestamp    时间戳
+     * @param rawBody      原始 Body
+     * @return 是否首次且验签通过
+     */
+    public boolean verifyOnce(String signatureHex, String timestamp, byte[] rawBody) {
+        if (!verify(signatureHex, timestamp, rawBody)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (usedSignatures.size() > MAX_USED_SIGNATURES) {
+            long cutoff = now - TIMESTAMP_TOLERANCE_SECONDS * 1000L;
+            usedSignatures.entrySet().removeIf(e -> e.getValue() < cutoff);
+        }
+        String key = timestamp.trim() + ":" + signatureHex.trim();
+        Long previous = usedSignatures.putIfAbsent(key, now);
+        return previous == null;
     }
 
     /**

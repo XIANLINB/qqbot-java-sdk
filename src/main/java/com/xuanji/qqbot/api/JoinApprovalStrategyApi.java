@@ -108,6 +108,10 @@ public final class JoinApprovalStrategyApi {
                 && !JoinApprovalModels.WhitelistUsersRequest.OP_DEL.equals(op)) {
             throw new IllegalArgumentException("op 仅支持 add/del");
         }
+        Objects.requireNonNull(qqNumbers, "qqNumbers");
+        if (qqNumbers.isEmpty() || qqNumbers.size() > 10_000) {
+            throw new IllegalArgumentException("白名单单次需要 1~10000 个 QQ 号，实际 " + qqNumbers.size());
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("op", op);
         body.put("whitelist_users", qqNumbers);

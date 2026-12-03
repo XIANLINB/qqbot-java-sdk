@@ -98,6 +98,8 @@ public interface Transport extends AutoCloseable {
      * 基于 JDK {@link HttpClient} 的默认传输实现。
      */
     final class JdkTransport implements Transport {
+        /** 单次响应体上限：平台正常报文远小于该值，防止异常/恶意响应把堆打满。 */
+        private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
         private final HttpClient client;
         private final Duration requestTimeout;
         private final boolean ownsClient;
@@ -138,6 +140,22 @@ public interface Transport extends AutoCloseable {
             return new JdkTransport(client, timeout == null ? requestTimeout : timeout, false);
         }
 
+        private static byte[] readLimited(java.io.InputStream in, int max) throws java.io.IOException {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > max) {
+                    throw new com.xuanji.qqbot.exception.TransportException(
+                            "HTTP 响应体超过上限 " + max + "B");
+                }
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+
         @Override
         public void close() {
             if (!ownsClient) {
@@ -162,14 +180,25 @@ public interface Transport extends AutoCloseable {
                                 ? HttpRequest.BodyPublishers.noBody()
                                 : HttpRequest.BodyPublishers.ofByteArray(request.body()));
                 request.headers().forEach(builder::header);
-                HttpResponse<byte[]> resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<java.io.InputStream> resp = client.send(builder.build(),
+                        HttpResponse.BodyHandlers.ofInputStream());
                 var headerMap = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
                 resp.headers().map().forEach((k, v) -> {
                     if (v != null && !v.isEmpty()) {
                         headerMap.put(k, v.get(0));
                     }
                 });
-                return new RawResponse(resp.statusCode(), headerMap, resp.body());
+                long contentLength = resp.headers().firstValueAsLong("Content-Length").orElse(-1);
+                if (contentLength > MAX_RESPONSE_BYTES) {
+                    resp.body().close();
+                    throw new com.xuanji.qqbot.exception.TransportException(
+                            "HTTP 响应体过大: " + contentLength + "B（上限 " + MAX_RESPONSE_BYTES + "B）");
+                }
+                byte[] body;
+                try (java.io.InputStream in = resp.body()) {
+                    body = readLimited(in, MAX_RESPONSE_BYTES);
+                }
+                return new RawResponse(resp.statusCode(), headerMap, body);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new com.xuanji.qqbot.exception.TransportException("HTTP 请求被中断");

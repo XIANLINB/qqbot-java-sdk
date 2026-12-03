@@ -1,10 +1,20 @@
 package com.xuanji.qqbot.facade;
 
 import com.xuanji.qqbot.Bot;
+import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.event.Event;
+import com.xuanji.qqbot.model.keyboard.Keyboard;
+import com.xuanji.qqbot.model.media.Scope;
+import com.xuanji.qqbot.model.message.ArkMsg;
+import com.xuanji.qqbot.model.message.ImageTextCard;
+import com.xuanji.qqbot.model.message.InputNotify;
 import com.xuanji.qqbot.model.message.MessageIdResult;
+import com.xuanji.qqbot.model.message.MsgType;
+import com.xuanji.qqbot.model.message.OutgoingMessage;
 import com.xuanji.qqbot.model.message.PostMessage;
+import com.xuanji.qqbot.model.message.StreamMessage;
 import com.xuanji.qqbot.model.message.StreamMessageResult;
+import com.xuanji.qqbot.reply.ReplyRouter;
 
 /**
  * 消息能力门面：被动回复、主动发送、撤回、输入中、流式。
@@ -14,12 +24,18 @@ import com.xuanji.qqbot.model.message.StreamMessageResult;
  */
 public final class Messaging {
     private final Bot bot;
+    private final ReplyRouter replyRouter;
+    private final MessageApi messageApi;
 
     /**
-     * @param bot 所属机器人
+     * @param bot         所属机器人
+     * @param replyRouter 被动回复路由器
+     * @param messageApi  群/单聊消息 API
      */
-    public Messaging(Bot bot) {
+    public Messaging(Bot bot, ReplyRouter replyRouter, MessageApi messageApi) {
         this.bot = bot;
+        this.replyRouter = replyRouter;
+        this.messageApi = messageApi;
     }
 
     /**
@@ -28,7 +44,7 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, String content) {
-        return bot.reply(event, content);
+        return reply(event, PostMessage.text(content));
     }
 
     /**
@@ -37,7 +53,16 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, PostMessage body) {
-        return bot.reply(event, body);
+        return replyRouter.reply(event, OutgoingMessage.of(body));
+    }
+
+    /**
+     * @param event 收到的事件
+     * @param msg   统一消息体
+     * @return 发送结果
+     */
+    public MessageIdResult reply(Event event, OutgoingMessage msg) {
+        return replyRouter.reply(event, msg);
     }
 
     /**
@@ -46,7 +71,53 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult replyMarkdown(Event event, String markdown) {
-        return bot.replyMarkdown(event, markdown);
+        return reply(event, PostMessage.markdown(markdown));
+    }
+
+    /**
+     * @param event    收到的事件
+     * @param markdown Markdown
+     * @param keyboard 键盘
+     * @return 发送结果
+     */
+    public MessageIdResult replyMarkdown(Event event, String markdown, Keyboard keyboard) {
+        return reply(event, PostMessage.markdownWithKeyboard(markdown, keyboard));
+    }
+
+    /**
+     * @param event    收到的事件
+     * @param fileInfo 上传返回的 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult replyMedia(Event event, String fileInfo) {
+        return reply(event, PostMessage.media(fileInfo));
+    }
+
+    /**
+     * @param event 收到的事件
+     * @param ark   Ark
+     * @return 发送结果
+     */
+    public MessageIdResult replyArk(Event event, ArkMsg ark) {
+        return reply(event, PostMessage.ark(ark));
+    }
+
+    /**
+     * @param event 收到的事件
+     * @param card  图文卡片
+     * @return 发送结果
+     */
+    public MessageIdResult replyCard(Event event, ImageTextCard card) {
+        return reply(event, PostMessage.card(card));
+    }
+
+    /**
+     * @param event 收到的事件
+     * @param embed 频道 Embed
+     * @return 发送结果
+     */
+    public MessageIdResult replyEmbed(Event event, com.xuanji.qqbot.model.channel.Embed embed) {
+        return replyRouter.reply(event, OutgoingMessage.embed(embed));
     }
 
     /**
@@ -55,7 +126,53 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult proactiveGroup(String groupOpenid, String content) {
-        return bot.proactiveMsgGroup(groupOpenid, content);
+        return messageApi.postGroup(groupOpenid, PostMessage.text(content));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param markdown    Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveGroupMarkdown(String groupOpenid, String markdown) {
+        return messageApi.postGroup(groupOpenid, PostMessage.markdown(markdown));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param markdown    Markdown
+     * @param keyboard    键盘
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveGroupMarkdown(String groupOpenid, String markdown, Keyboard keyboard) {
+        return messageApi.postGroup(groupOpenid, PostMessage.markdownWithKeyboard(markdown, keyboard));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param ark         Ark
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveGroupArk(String groupOpenid, ArkMsg ark) {
+        return messageApi.postGroup(groupOpenid, PostMessage.ark(ark));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param card        图文卡片
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveGroupCard(String groupOpenid, ImageTextCard card) {
+        return messageApi.postGroup(groupOpenid, PostMessage.card(card));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param fileInfo    富媒体 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveGroupMedia(String groupOpenid, String fileInfo) {
+        return messageApi.postGroup(groupOpenid, PostMessage.media(fileInfo));
     }
 
     /**
@@ -64,7 +181,97 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult proactiveC2c(String userOpenid, String content) {
-        return bot.proactiveMsgC2c(userOpenid, content);
+        return messageApi.postC2c(userOpenid, PostMessage.text(content));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param markdown   Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveC2cMarkdown(String userOpenid, String markdown) {
+        return messageApi.postC2c(userOpenid, PostMessage.markdown(markdown));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param markdown   Markdown
+     * @param keyboard   键盘
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveC2cMarkdown(String userOpenid, String markdown, Keyboard keyboard) {
+        return messageApi.postC2c(userOpenid, PostMessage.markdownWithKeyboard(markdown, keyboard));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param ark        Ark
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveC2cArk(String userOpenid, ArkMsg ark) {
+        return messageApi.postC2c(userOpenid, PostMessage.ark(ark));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param card       图文卡片
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveC2cCard(String userOpenid, ImageTextCard card) {
+        return messageApi.postC2c(userOpenid, PostMessage.card(card));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param fileInfo   富媒体 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult proactiveC2cMedia(String userOpenid, String fileInfo) {
+        return messageApi.postC2c(userOpenid, PostMessage.media(fileInfo));
+    }
+
+    /**
+     * @param scope  场景
+     * @param openid 对方 OpenID
+     * @param body   消息体
+     * @return 发送结果
+     */
+    public MessageIdResult proactive(Scope scope, String openid, PostMessage body) {
+        return scope == Scope.GROUP
+                ? messageApi.postGroup(openid, body)
+                : messageApi.postC2c(openid, body);
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param content    文本
+     * @return 发送结果
+     */
+    public MessageIdResult wakeupC2c(String userOpenid, String content) {
+        return messageApi.postC2c(userOpenid, PostMessage.wakeupText(content));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param markdown   Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult wakeupC2cMarkdown(String userOpenid, String markdown) {
+        return messageApi.postC2c(userOpenid, new PostMessage(
+                MsgType.MARKDOWN.code(), null, com.xuanji.qqbot.model.message.Markdown.of(markdown),
+                null, null, null, null, null, null, Boolean.TRUE, null, null, null));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param seconds    1~60 秒
+     * @return 发送结果
+     */
+    public MessageIdResult typingC2c(String userOpenid, int seconds) {
+        int sec = Math.max(1, Math.min(seconds, 60));
+        return messageApi.postC2c(userOpenid, new PostMessage(
+                MsgType.INPUT_NOTIFY.code(), null, null, null, null, null, null, null, null, null,
+                InputNotify.typing(sec), null, null));
     }
 
     /**
@@ -107,21 +314,13 @@ public final class Messaging {
 
     /**
      * @param userOpenid 用户 OpenID
-     * @param seconds    秒数
-     * @return 发送结果
-     */
-    public MessageIdResult typingC2c(String userOpenid, int seconds) {
-        return bot.typingC2c(userOpenid, seconds);
-    }
-
-    /**
-     * @param userOpenid 用户 OpenID
      * @param msgId      原消息 id
      * @param content    首片内容
      * @return 流式结果
      */
     public StreamMessageResult streamFirst(String userOpenid, String msgId, String content) {
-        return bot.streamC2cFirst(userOpenid, msgId, content);
+        return messageApi.postC2cStream(userOpenid,
+                StreamMessage.first(content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
     }
 
     /**
@@ -134,7 +333,8 @@ public final class Messaging {
      */
     public StreamMessageResult streamAppend(String userOpenid, String streamMsgId, int index,
                                             String content, String msgId) {
-        return bot.streamC2cAppend(userOpenid, streamMsgId, index, content, msgId);
+        return messageApi.postC2cStream(userOpenid,
+                StreamMessage.append(streamMsgId, index, content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
     }
 
     /**
@@ -147,6 +347,33 @@ public final class Messaging {
      */
     public StreamMessageResult streamFinish(String userOpenid, String streamMsgId, int index,
                                             String content, String msgId) {
-        return bot.streamC2cFinish(userOpenid, streamMsgId, index, content, msgId);
+        return messageApi.postC2cStream(userOpenid,
+                StreamMessage.finish(streamMsgId, index, content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param msgId      被回复消息 id
+     * @param markdown   完整 Markdown
+     * @return 结束片结果
+     */
+    public StreamMessageResult streamText(String userOpenid, String msgId, String markdown) {
+        if (markdown == null || markdown.isEmpty()) {
+            return streamFinish(userOpenid, null, 0, "", msgId);
+        }
+        final int chunk = 800;
+        StreamMessageResult first = streamFirst(userOpenid, msgId,
+                markdown.substring(0, Math.min(chunk, markdown.length())));
+        String streamId = first == null ? null : first.id();
+        int idx = 1;
+        for (int i = chunk; i < markdown.length(); i += chunk) {
+            int to = Math.min(markdown.length(), i + chunk);
+            if (to >= markdown.length()) {
+                return streamFinish(userOpenid, streamId, idx, markdown.substring(i, to), msgId);
+            }
+            streamAppend(userOpenid, streamId, idx, markdown.substring(i, to), msgId);
+            idx++;
+        }
+        return streamFinish(userOpenid, streamId, idx, "", msgId);
     }
 }

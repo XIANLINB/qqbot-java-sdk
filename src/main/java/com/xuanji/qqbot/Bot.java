@@ -150,7 +150,7 @@ public class Bot implements AutoCloseable {
         this.replyRouter = new com.xuanji.qqbot.reply.ReplyRouter(messageApi, channelApi, seqAllocator);
         this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events,
                 this.logConfig);
-        this.messaging = new com.xuanji.qqbot.facade.Messaging(this);
+        this.messaging = new com.xuanji.qqbot.facade.Messaging(this, replyRouter, messageApi);
         this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(this);
         this.groupActions = new com.xuanji.qqbot.facade.GroupActions(this);
         this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(this);
@@ -223,6 +223,9 @@ public class Bot implements AutoCloseable {
      * @return 分享链接
      */
     public MenuPanelApi.ShareUrlLink generateShareUrl(String callbackData) {
+        if (callbackData != null && callbackData.length() > 32) {
+            throw new IllegalArgumentException("callback_data 最长 32 字符，实际 " + callbackData.length());
+        }
         return menuPanelApi.generateShareUrl(callbackData);
     }
 
@@ -247,7 +250,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, String content) {
-        return reply(event, PostMessage.text(content));
+        return messaging.reply(event, content);
     }
 
     /**
@@ -258,7 +261,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, PostMessage body) {
-        return replyRouter.reply(event, com.xuanji.qqbot.model.message.OutgoingMessage.of(body));
+        return messaging.reply(event, body);
     }
 
     /**
@@ -269,7 +272,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, com.xuanji.qqbot.model.message.OutgoingMessage msg) {
-        return replyRouter.reply(event, msg);
+        return messaging.reply(event, msg);
     }
 
     /**
@@ -280,7 +283,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyMedia(Event event, String fileInfo) {
-        return reply(event, PostMessage.media(fileInfo));
+        return messaging.replyMedia(event, fileInfo);
     }
 
     /**
@@ -291,7 +294,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyMarkdown(Event event, String markdown) {
-        return reply(event, PostMessage.markdown(markdown));
+        return messaging.replyMarkdown(event, markdown);
     }
 
     /**
@@ -303,7 +306,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyMarkdown(Event event, String markdown, com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
-        return reply(event, PostMessage.markdownWithKeyboard(markdown, keyboard));
+        return messaging.replyMarkdown(event, markdown, keyboard);
     }
 
     /**
@@ -314,7 +317,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyArk(Event event, com.xuanji.qqbot.model.message.ArkMsg ark) {
-        return reply(event, PostMessage.ark(ark));
+        return messaging.replyArk(event, ark);
     }
 
     /**
@@ -325,7 +328,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyCard(Event event, com.xuanji.qqbot.model.message.ImageTextCard card) {
-        return reply(event, PostMessage.card(card));
+        return messaging.replyCard(event, card);
     }
 
     /**
@@ -339,9 +342,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult replyEmbed(Event event, com.xuanji.qqbot.model.channel.Embed embed) {
-        Objects.requireNonNull(event, "event");
-        Objects.requireNonNull(embed, "embed");
-        return replyRouter.reply(event, com.xuanji.qqbot.model.message.OutgoingMessage.embed(embed));
+        return messaging.replyEmbed(event, embed);
     }
 
     /**
@@ -366,7 +367,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgGroup(String groupOpenid, String content) {
-        return messageApi.postGroup(groupOpenid, PostMessage.text(content));
+        return messaging.proactiveGroup(groupOpenid, content);
     }
 
     /**
@@ -377,7 +378,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgGroupMarkdown(String groupOpenid, String markdown) {
-        return messageApi.postGroup(groupOpenid, PostMessage.markdown(markdown));
+        return messaging.proactiveGroupMarkdown(groupOpenid, markdown);
     }
 
     /**
@@ -390,7 +391,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult proactiveMsgGroupMarkdown(String groupOpenid, String markdown,
                                                      com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
-        return messageApi.postGroup(groupOpenid, PostMessage.markdownWithKeyboard(markdown, keyboard));
+        return messaging.proactiveGroupMarkdown(groupOpenid, markdown, keyboard);
     }
 
     /**
@@ -401,7 +402,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgGroupArk(String groupOpenid, com.xuanji.qqbot.model.message.ArkMsg ark) {
-        return messageApi.postGroup(groupOpenid, PostMessage.ark(ark));
+        return messaging.proactiveGroupArk(groupOpenid, ark);
     }
 
     /**
@@ -412,7 +413,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgGroupCard(String groupOpenid, com.xuanji.qqbot.model.message.ImageTextCard card) {
-        return messageApi.postGroup(groupOpenid, PostMessage.card(card));
+        return messaging.proactiveGroupCard(groupOpenid, card);
     }
 
     /**
@@ -423,7 +424,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgGroupMedia(String groupOpenid, String fileInfo) {
-        return messageApi.postGroup(groupOpenid, PostMessage.media(fileInfo));
+        return messaging.proactiveGroupMedia(groupOpenid, fileInfo);
     }
 
     /**
@@ -434,7 +435,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgC2c(String userOpenid, String content) {
-        return messageApi.postC2c(userOpenid, PostMessage.text(content));
+        return messaging.proactiveC2c(userOpenid, content);
     }
 
     /**
@@ -445,7 +446,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgC2cMarkdown(String userOpenid, String markdown) {
-        return messageApi.postC2c(userOpenid, PostMessage.markdown(markdown));
+        return messaging.proactiveC2cMarkdown(userOpenid, markdown);
     }
 
     /**
@@ -458,7 +459,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult proactiveMsgC2cMarkdown(String userOpenid, String markdown,
                                                    com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
-        return messageApi.postC2c(userOpenid, PostMessage.markdownWithKeyboard(markdown, keyboard));
+        return messaging.proactiveC2cMarkdown(userOpenid, markdown, keyboard);
     }
 
     /**
@@ -469,7 +470,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgC2cArk(String userOpenid, com.xuanji.qqbot.model.message.ArkMsg ark) {
-        return messageApi.postC2c(userOpenid, PostMessage.ark(ark));
+        return messaging.proactiveC2cArk(userOpenid, ark);
     }
 
     /**
@@ -480,7 +481,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgC2cCard(String userOpenid, com.xuanji.qqbot.model.message.ImageTextCard card) {
-        return messageApi.postC2c(userOpenid, PostMessage.card(card));
+        return messaging.proactiveC2cCard(userOpenid, card);
     }
 
     /**
@@ -491,7 +492,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsgC2cMedia(String userOpenid, String fileInfo) {
-        return messageApi.postC2c(userOpenid, PostMessage.media(fileInfo));
+        return messaging.proactiveC2cMedia(userOpenid, fileInfo);
     }
 
     /**
@@ -503,9 +504,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult proactiveMsg(Scope scope, String openid, PostMessage body) {
-        return scope == Scope.GROUP
-                ? messageApi.postGroup(openid, body)
-                : messageApi.postC2c(openid, body);
+        return messaging.proactive(scope, openid, body);
     }
 
     /**
@@ -516,7 +515,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult wakeupMsgC2c(String userOpenid, String content) {
-        return messageApi.postC2c(userOpenid, PostMessage.wakeupText(content));
+        return messaging.wakeupC2c(userOpenid, content);
     }
 
     /**
@@ -527,9 +526,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult wakeupMsgC2cMarkdown(String userOpenid, String markdown) {
-        return messageApi.postC2c(userOpenid, new PostMessage(
-                MsgType.MARKDOWN.code(), null, com.xuanji.qqbot.model.message.Markdown.of(markdown),
-                null, null, null, null, null, null, Boolean.TRUE, null, null, null));
+        return messaging.wakeupC2cMarkdown(userOpenid, markdown);
     }
 
     /**
@@ -540,12 +537,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult typingC2c(String userOpenid, int seconds) {
-        int sec = Math.max(1, Math.min(seconds, 60));
-        PostMessage body = new PostMessage(
-                MsgType.INPUT_NOTIFY.code(),
-                null, null, null, null, null, null, null, null, null,
-                InputNotify.typing(sec), null, null);
-        return messageApi.postC2c(userOpenid, body);
+        return messaging.typingC2c(userOpenid, seconds);
     }
 
     // ---- 流式单聊 ----
@@ -559,8 +551,7 @@ public class Bot implements AutoCloseable {
      * @return 含 stream_msg_id 的结果
      */
     public StreamMessageResult streamC2cFirst(String userOpenid, String msgId, String content) {
-        return messageApi.postC2cStream(userOpenid,
-                StreamMessage.first(content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
+        return messaging.streamFirst(userOpenid, msgId, content);
     }
 
     /**
@@ -575,8 +566,7 @@ public class Bot implements AutoCloseable {
      */
     public StreamMessageResult streamC2cAppend(String userOpenid, String streamMsgId,
                                                int index, String content, String msgId) {
-        return messageApi.postC2cStream(userOpenid,
-                StreamMessage.append(streamMsgId, index, content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
+        return messaging.streamAppend(userOpenid, streamMsgId, index, content, msgId);
     }
 
     /**
@@ -591,8 +581,7 @@ public class Bot implements AutoCloseable {
      */
     public StreamMessageResult streamC2cFinish(String userOpenid, String streamMsgId,
                                                int index, String content, String msgId) {
-        return messageApi.postC2cStream(userOpenid,
-                StreamMessage.finish(streamMsgId, index, content, StreamMessage.CONTENT_MARKDOWN, msgId, 1));
+        return messaging.streamFinish(userOpenid, streamMsgId, index, content, msgId);
     }
 
     /**
@@ -604,23 +593,7 @@ public class Bot implements AutoCloseable {
      * @return 结束片结果
      */
     public StreamMessageResult streamC2cText(String userOpenid, String msgId, String markdown) {
-        if (markdown == null || markdown.isEmpty()) {
-            return streamC2cFinish(userOpenid, null, 0, "", msgId);
-        }
-        final int chunk = 800;
-        StreamMessageResult first = streamC2cFirst(userOpenid, msgId, markdown.substring(0, Math.min(chunk, markdown.length())));
-        String streamId = first == null ? null : first.id();
-        int idx = 1;
-        for (int i = chunk; i < markdown.length(); i += chunk) {
-            int to = Math.min(markdown.length(), i + chunk);
-            boolean last = to >= markdown.length();
-            if (last) {
-                return streamC2cFinish(userOpenid, streamId, idx, markdown.substring(i, to), msgId);
-            }
-            streamC2cAppend(userOpenid, streamId, idx, markdown.substring(i, to), msgId);
-            idx++;
-        }
-        return streamC2cFinish(userOpenid, streamId, idx, "", msgId);
+        return messaging.streamText(userOpenid, msgId, markdown);
     }
 
     /**

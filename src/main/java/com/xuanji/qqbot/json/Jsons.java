@@ -3,6 +3,9 @@ package com.xuanji.qqbot.json;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * 平台响应「宽松解析」约定：平台文档与实际返回经常不一致（同一接口可能返回数组，
  * 也可能包一层 {@code {"data":[…]}} / {@code {"roles":[…]}} / {@code {"message_ids":[…]}}）。
@@ -17,6 +20,7 @@ import java.util.List;
  * 平台新增包装字段时，只需在调用处补一个键名，不用改解析逻辑。
  */
 public final class Jsons {
+    private static final Logger log = LoggerFactory.getLogger(Jsons.class);
 
     private Jsons() {
     }
@@ -134,6 +138,9 @@ public final class Jsons {
         try {
             return Json.mapper().treeToValue(node, type);
         } catch (Exception e) {
+            if (log.isDebugEnabled()) {
+                log.debug("[JSON] 节点转 {} 失败，按 null 处理: {}", type.getSimpleName(), e.getMessage());
+            }
             return null;
         }
     }

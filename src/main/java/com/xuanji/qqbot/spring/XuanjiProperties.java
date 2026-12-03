@@ -373,6 +373,14 @@ public class XuanjiProperties {
          * 回调验证完成后建议置 false，避免公开入口承担不必要的签名能力。
          */
         private boolean allowValidation = true;
+        /** 每机器人每分钟回调上限；0=不限流（默认），生产建议 300~1200 */
+        private int rateLimitQpm = 0;
+        /** 允许的来源 IP；为空表示不限制。生产建议配合网关白名单 */
+        private java.util.List<String> allowedIps = new java.util.ArrayList<>();
+        /** 是否要求 Content-Type 为 application/json，默认 true */
+        private boolean requireJsonContentType = true;
+        /** 是否要求 User-Agent 为官方 QQBot-Callback，默认 false（部分代理会改写） */
+        private boolean requireCallbackUa = false;
 
         public boolean isEnable() {
             return enable;
@@ -412,6 +420,38 @@ public class XuanjiProperties {
 
         public void setAllowValidation(boolean allowValidation) {
             this.allowValidation = allowValidation;
+        }
+
+        public int getRateLimitQpm() {
+            return rateLimitQpm;
+        }
+
+        public void setRateLimitQpm(int rateLimitQpm) {
+            this.rateLimitQpm = rateLimitQpm;
+        }
+
+        public java.util.List<String> getAllowedIps() {
+            return allowedIps;
+        }
+
+        public void setAllowedIps(java.util.List<String> allowedIps) {
+            this.allowedIps = allowedIps == null ? new java.util.ArrayList<>() : allowedIps;
+        }
+
+        public boolean isRequireJsonContentType() {
+            return requireJsonContentType;
+        }
+
+        public void setRequireJsonContentType(boolean requireJsonContentType) {
+            this.requireJsonContentType = requireJsonContentType;
+        }
+
+        public boolean isRequireCallbackUa() {
+            return requireCallbackUa;
+        }
+
+        public void setRequireCallbackUa(boolean requireCallbackUa) {
+            this.requireCallbackUa = requireCallbackUa;
         }
     }
 

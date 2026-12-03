@@ -99,6 +99,18 @@ class WebhookCodecTest {
         assertFalse(codec.verify(null, ts, raw), "缺签名应拒绝");
     }
 
+    @Test
+    void verifyOnceRejectsReplayWithinWindow() {
+        WebhookCodec codec = WebhookCodec.of(SECRET);
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
+        byte[] raw = body("{\"op\":0,\"t\":\"READY\",\"d\":{}}");
+        String hex = HexFormat.of().formatHex(
+                Ed25519.sign(SECRET, concat(ts.getBytes(StandardCharsets.UTF_8), raw)));
+        assertTrue(codec.verifyOnce(hex, ts, raw));
+        assertFalse(codec.verifyOnce(hex, ts, raw), "同一签名重放应被拒绝");
+        assertTrue(codec.verify(hex, ts, raw), "纯验签仍保持无状态");
+    }
+
     /** 分发链路：op=0 的真实事件要落到事件总线。 */
     @Test
     void dispatchDeliversToEventBus() {

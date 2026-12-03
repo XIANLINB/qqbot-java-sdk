@@ -43,6 +43,10 @@ public record QqBotOptions(
         Objects.requireNonNull(connectTimeout, "connectTimeout 不可为空");
         Objects.requireNonNull(requestTimeout, "requestTimeout 不可为空");
         Objects.requireNonNull(tokenRefreshMargin, "tokenRefreshMargin 不可为空");
+        String scheme = baseUri.getScheme();
+        if (scheme == null || !"https".equalsIgnoreCase(scheme)) {
+            throw new IllegalArgumentException("baseUri 必须是 https（避免 access_token 明文传输）: " + baseUri);
+        }
         if (shard == null) {
             shard = new int[]{0, 1};
         }

@@ -2,6 +2,7 @@ package com.xuanji.qqbot.event;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +45,16 @@ class EventDeduplicatorTest {
         assertFalse(d.isDuplicate(reaction), "表情表态不能被消息事件误判为重复");
         assertFalse(d.isDuplicate(delete), "消息删除不能被消息事件误判为重复");
         assertTrue(d.isDuplicate(reaction), "同类型同 id 仍应去重");
+    }
+
+    @Test
+    void supportsExternalDedupStore() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        DedupStore store = (key, now, ttl) -> calls.incrementAndGet() == 1;
+        EventDeduplicator d = new EventDeduplicator(store);
+        assertFalse(d.isDuplicate(sample("MSG-EXT", "ENV")));
+        assertTrue(d.isDuplicate(sample("MSG-EXT", "ENV2")));
+        assertEquals(2, calls.get());
     }
 
     private static Event sample(String msgId, String envelopeId) {
