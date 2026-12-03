@@ -2,9 +2,51 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## 1.1.1 — 2026-11-30
+## 1.1.1 — 2026-12-03
 
-围绕「平台契约漂移」与「可维护性」做的加固，均为增量改进，无破坏性变更。
+围绕「安全边界、断线恢复、Spring 装配、发布工程」做的归档加固。默认行为有三处变化：
+`xuanji.debug.raw-payload` 默认关闭；`subscribe-all: true` 改为推荐集合（不再默认带需申请的私域位）；
+未知事件名由「WARN 后订阅全部」改为启动失败。其余保持向后兼容。
+
+### 安全
+
+- **修复 Webhook op=13 签名预言机**：此前任意能访问回调地址的人都能让服务端为「任意事件 JSON」
+  签名，再伪造 op=0 事件。现在 `plain_token` 只接受 8~128 位安全字符、`event_ts` 必须新鲜，
+  op=13 必须显式带 `X-Bot-Appid` 并受 `xuanji.webhook.allow-validation` 控制；
+  webhook 请求体限制 1MB。
+- **原始报文默认关闭**：避免消息正文、openid、msg_id 默认以 INFO 落盘；开启时仍受截断保护。
+
+### 修复
+
+- **4006/4007 无限 Resume**：IDENTIFY 分支不再被死亡连接的旧 session 快照覆盖；
+  握手期断开立即完成 `ready` 异常（不再固定等 30s）；`ConnectListener` 异常不再中断重连；
+  首连失败不再遗留孤儿 supervisor。
+- **事件去重键加入事件类型**：同一消息的删除、表态、论坛主题变更不会再被误判为重复。
+- **TokenSource**：401 主动失效缓存；刷新失败改为单飞 + 退避，等待线程不再各自重试；
+  `expires_in` 钳制到 60s~7 天。
+- **Spring 装配**：Webhook 自动配置增加 Servlet 条件（WebFlux/非 Web 不再启动崩溃）；
+  多个 `ExecutorService` Bean 不再导致 `NoUniqueBeanDefinitionException`；
+  registry/executor/controller/health/metrics 补齐 `@ConditionalOnMissingBean`；
+  启动期校验 name/appId 唯一、mode 枚举、webhook path；未知事件名改为 fail-fast。
+- **频道 Markdown**：`bot.reply(event, OutgoingMessage.markdown(...))` 改用 `markdown` 字段，
+  不再静默降级成 `content` 纯文本。
+- **Builder**：`options + media/connectListener` 组合不再把 `eventExecutor` 重置为 null。
+- **事件拦截器**：业务 handler 异常现在会触发 `onError`（指标/告警可用）。
+- **监听注册**：`@Command(at=...)` 在非群事件上真正关闭过滤（此前 handler 永不触发）；
+  父类/子类重写方法不再注册两次；`@XuanjiListener` 补齐实现，不再是死 API。
+
+### 资源与性能
+
+- `MsgSeqAllocator`、`ProactiveThrottle` 改为 TTL/容量上限，长跑不再无界增长。
+- 本地文件分片上传改为流式读取 + 流式摘要（不再 `readAllBytes` 200MB）。
+- 主通道与媒体通道共享一个 `HttpClient`；WS 网关跨重连复用 client，并尽力关闭。
+
+### 构建与发布
+
+- `mvnw` 补执行位；GPG 签名与 Central 发布移入 `release` profile，
+  日常 `verify`/CI 不再需要私钥；发布命令改为 `./mvnw -Prelease clean deploy`。
+- 固定 Boot 3 actuator 编译版本，Boot 4 用 `spring-boot-health`，修复 Boot 4 矩阵编译失败。
+- CI 增加 `-Dgpg.skip=true`，Boot 兼容矩阵仍为 3.5.0 / 4.0.10。
 
 ### 新增
 
@@ -32,15 +74,15 @@
   （300 条，行数钉死断言），新增 `entries()` 便于导出与版本 diff。
 - **媒体直传走 `Transport`**：`MediaApi` / `MediaLibraryApi` 的预签名 PUT 不再自建 `HttpClient`，
   与 OpenAPI 同通道；测试可统一拦截，`ApiCall` 新增 `transport()` 访问器。
-- **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`，`boot-compat` 改为硬门禁（原先允许失败）。
+- **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`；本轮修复 mvnw 执行位、GPG 误签名与 Boot 4 编译问题。
 
 ### 测试与文档
 
-- **补齐测试缺口**：`WebhookCodecTest`（8 条：地址验证 op=13、Ed25519 验签与篡改/过期拒绝、
-  事件分发到总线、信封 id 透传、ACK 形状）与 `MsgSeqAllocatorTest`（4 条：按 msg_id 自增、
-  并发下序号 1..N 连续无重复）——webhook 分发与被动回复序号是两条线上故障高发链路，此前无测试。
-- **README 修正**：错误码条目数 296 → 300；Spring Boot 支持矩阵与 CI 实际矩阵
-  （3.5.0 / 4.0.10，硬门禁）对齐；补 Boot 4 健康检查适配的 provided 依赖说明。
+- 测试增至 **219 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+  TokenSource 刷新失败单飞、去重跨类型、频道 Markdown、Builder executor、MsgSeq 有界、
+  非 Servlet Spring 上下文、多 `ExecutorService` 装配等用例。
+- README 修正：版本号、49 类事件、`subscribe-all` 推荐集合、raw payload 默认关闭、
+  `allow-validation` 与 retry/observability 配置。
 
 ## 1.1.0 — 2026-11-30
 

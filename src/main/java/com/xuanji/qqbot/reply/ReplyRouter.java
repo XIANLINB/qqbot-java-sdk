@@ -120,7 +120,15 @@ public final class ReplyRouter {
                     "频道域不支持 file_info 富媒体：用 OutgoingMessage.image(图片URL)，"
                             + "或用 sendMessage(channelId, Map) 自行组织 image/embed/ark 字段；type=" + event.type());
         }
-        String text = msg.text() != null ? msg.text() : msg.markdown();
+        if (msg.markdown() != null && msg.text() == null) {
+            // 频道消息没有 msg_type，Markdown 走 markdown 字段；不能再当 content 发送，
+            // 否则用户会看到字面量 "# 标题"，无异常也无日志。
+            var sent = direct && guildId != null && !guildId.isBlank()
+                    ? channelApi.sendDmMarkdown(guildId, msg.markdown(), msgId)
+                    : channelApi.sendMarkdown(channelId, msg.markdown(), msgId);
+            return id(sent);
+        }
+        String text = msg.text();
         if (text == null) {
             throw new IllegalArgumentException("频道域支持文本 / Markdown / 图片(URL) / Embed，当前消息体不在此列, type="
                     + event.type());

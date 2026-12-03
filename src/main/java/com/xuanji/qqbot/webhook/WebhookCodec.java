@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Webhook 编解码。
@@ -25,6 +26,22 @@ public final class WebhookCodec {
      * 回调时间戳容差：请求时间与当前时间相差超过 ±10 分钟即视为过期/重放，直接拒绝。
      */
     private static final long TIMESTAMP_TOLERANCE_SECONDS = 600;
+
+    /**
+     * op=13 允许的 plain_token 字符集。
+     * <p>
+     * 官方示例为 20 位字母数字。这里刻意拒绝花括号、引号、冒号、逗号等 JSON 结构字符，
+     * 因为平台对 op=13 不做签名，而签名内容正是 {@code event_ts + plain_token}；
+     * 若不限制，任何能访问回调地址的人都能让服务端为「一段任意事件 JSON」签名，
+     * 再用同一签名伪造 op=0 事件。限制字符集后，plain_token 不可能是一段合法事件 JSON，
+     * 从而阻断签名预言机。
+     */
+    private static final Pattern PLAIN_TOKEN_PATTERN =
+            Pattern.compile("[A-Za-z0-9._~+/=-]{8,128}");
+
+    /** event_ts 允许的位数（秒级 10 位 / 毫秒级 13 位）。 */
+    private static final int EVENT_TS_MIN_LENGTH = 10;
+    private static final int EVENT_TS_MAX_LENGTH = 13;
 
     private WebhookCodec(String appSecret) {
         this.appSecret = appSecret;
@@ -49,16 +66,37 @@ public final class WebhookCodec {
 
     /**
      * 构造 op=13 验证响应（plain_token + hex signature）。
+     * <p>
+     * <b>安全约束</b>：平台对 op=13 请求本身不签名，而服务端会用 AppSecret 对其
+     * {@code event_ts + plain_token} 签名。若不校验输入，就变成公开的 Ed25519 签名预言机，
+     * 攻击者可拿到「任意事件 JSON」的合法签名，再伪造 op=0 事件。因此这里强制：
+     * <ul>
+     *   <li>{@code plain_token} 只能是 8~128 位安全字符（不能是 JSON）；</li>
+     *   <li>{@code event_ts} 必须是 10~13 位数字，且在 ±10 分钟窗口内；</li>
+     *   <li>字段缺失、格式不符、时间过期一律抛 {@link IllegalArgumentException}。</li>
+     * </ul>
      *
      * @param rawBody 原始 Body
      * @return 响应字段
      */
     public Map<String, String> validationResponse(byte[] rawBody) {
-        JsonNode d = parse(rawBody).path("d");
+        JsonNode root = parse(rawBody);
+        if (root == null) {
+            throw new IllegalArgumentException("validation payload is not valid json");
+        }
+        JsonNode d = root.path("d");
         String plainToken = d.path("plain_token").asText(null);
         String eventTs = d.path("event_ts").asText(null);
         if (plainToken == null || eventTs == null) {
             throw new IllegalArgumentException("validation payload missing plain_token/event_ts");
+        }
+        if (!PLAIN_TOKEN_PATTERN.matcher(plainToken).matches()) {
+            throw new IllegalArgumentException("validation plain_token has illegal format");
+        }
+        long ts = parseEventTs(eventTs);
+        long now = System.currentTimeMillis() / 1000L;
+        if (!isFresh(ts, now)) {
+            throw new IllegalArgumentException("validation event_ts is stale");
         }
         byte[] msg = (eventTs + plainToken).getBytes(StandardCharsets.UTF_8);
         byte[] sig = Ed25519.sign(appSecret, msg);
@@ -66,6 +104,29 @@ public final class WebhookCodec {
         resp.put("plain_token", plainToken);
         resp.put("signature", HexFormat.of().formatHex(sig));
         return resp;
+    }
+
+    private static boolean isFresh(long ts, long now) {
+        // 不用 Math.abs(now - ts)：极端 long 会溢出，导致窗口判断被绕过。
+        return ts >= now - TIMESTAMP_TOLERANCE_SECONDS
+                && ts <= now + TIMESTAMP_TOLERANCE_SECONDS;
+    }
+
+    private static long parseEventTs(String eventTs) {
+        String s = eventTs.trim();
+        if (s.length() < EVENT_TS_MIN_LENGTH || s.length() > EVENT_TS_MAX_LENGTH) {
+            throw new IllegalArgumentException("validation event_ts has illegal length");
+        }
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isDigit(s.charAt(i))) {
+                throw new IllegalArgumentException("validation event_ts is not numeric");
+            }
+        }
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("validation event_ts is out of range", e);
+        }
     }
 
     /**
@@ -87,7 +148,7 @@ public final class WebhookCodec {
             return false;
         }
         long now = System.currentTimeMillis() / 1000L;
-        if (Math.abs(now - ts) > TIMESTAMP_TOLERANCE_SECONDS) {
+        if (!isFresh(ts, now)) {
             return false;
         }
         byte[] sig;

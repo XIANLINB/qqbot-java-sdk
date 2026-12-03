@@ -142,7 +142,8 @@ class EventInterceptorTest {
 
         events.dispatch(event());
 
-        // handler 异常被 runSafely 隔离，不会冒泡到链路异常回调
-        assertTrue(errors.isEmpty());
+        // 业务异常仍被隔离（不影响其他监听器），但必须通知拦截器，供指标/告警使用
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0) instanceof IllegalArgumentException);
     }
 }

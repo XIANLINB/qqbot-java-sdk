@@ -39,6 +39,10 @@ public final class TokenSource {
 
     private final Object lock = new Object();
     private volatile AccessToken cached;
+    /** 连续刷新失败次数与快速失败截止时间（避免 N 个等待线程各自重试） */
+    private int failureCount;
+    private long retryAfterEpochMs;
+    private RuntimeException lastFailure;
 
     /**
      * @param transport HTTP 传输
@@ -72,15 +76,30 @@ public final class TokenSource {
             if (current != null && current.isUsable(now, margin.toSeconds())) {
                 return current.token();
             }
+            // 刷新失败后的快速失败窗口：等待线程不再各自 fetch，最多等到 retryAfter。
+            // 旧 token 若还在真实有效期内则继续复用；否则直接抛出上一次失败。
+            if (lastFailure != null && System.currentTimeMillis() < retryAfterEpochMs) {
+                if (current != null && current.isUsable(now, 0)) {
+                    return current.token();
+                }
+                throw lastFailure;
+            }
             try {
                 cached = fetch();
+                failureCount = 0;
+                lastFailure = null;
+                retryAfterEpochMs = 0L;
                 return cached.token();
             } catch (RuntimeException e) {
                 // 刷新失败：旧 token 还在真实有效期内则兜底续用
+                failureCount++;
+                lastFailure = e;
+                retryAfterEpochMs = System.currentTimeMillis() + failureBackoffMs(failureCount);
                 if (current != null && current.isUsable(now, 0)) {
                     long left = current.remainingSeconds(now);
                     SdkLog.of(log, LogDomain.AUTH, appId)
                             .field("剩余", left + "s")
+                            .field("退避", failureBackoffMs(failureCount) + "ms")
                             .errCode(e instanceof ApiException ae && ae.errCode() != 0 ? ae.errCode() : null,
                                     e.getMessage(), e instanceof ApiException ae2 ? ae2.hint() : null)
                             .warn("刷新 access_token 失败", "继续复用旧 token，到期后请求将失败");
@@ -89,6 +108,23 @@ public final class TokenSource {
                 throw e;
             }
         }
+    }
+
+    /**
+     * 主动让缓存 token 失效（例如接口返回 401）。下一次 {@link #accessToken()} 会重新获取。
+     */
+    public void invalidate() {
+        synchronized (lock) {
+            cached = null;
+            lastFailure = null;
+            retryAfterEpochMs = 0L;
+            failureCount = 0;
+        }
+    }
+
+    private static long failureBackoffMs(int failures) {
+        int exp = Math.min(Math.max(failures - 1, 0), 5);
+        return Math.min(1000L << exp, 30_000L);
     }
 
     private AccessToken fetch() {
@@ -146,6 +182,12 @@ public final class TokenSource {
                 entry.http(resp.status()).cost(elapsedMs(start))
                         .unknown("获取 access_token", "expires_in 非数字，按 7200s 处理");
             }
+        }
+        // 防止平台返回 0/负数/超大值导致每次都刷新或 Instant 溢出；合法范围 60s ~ 7 天。
+        if (seconds < 60L) {
+            seconds = 60L;
+        } else if (seconds > 7L * 24 * 3600) {
+            seconds = 7L * 24 * 3600;
         }
         entry.http(resp.status()).cost(elapsedMs(start))
                 .field("有效期", Math.max(seconds, 60) + "s")

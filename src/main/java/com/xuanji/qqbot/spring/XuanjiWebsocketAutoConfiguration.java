@@ -1,8 +1,6 @@
 package com.xuanji.qqbot.spring;
 
 import com.xuanji.qqbot.event.Intents;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +11,6 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "xuanji", name = "websocket.enable", havingValue = "true", matchIfMissing = true)
 public class XuanjiWebsocketAutoConfiguration {
-    private static final Logger log = LoggerFactory.getLogger(XuanjiWebsocketAutoConfiguration.class);
 
     /**
      * 启动时连接全部 websocket 机器人。
@@ -54,9 +51,11 @@ public class XuanjiWebsocketAutoConfiguration {
                 unknown.add(name.trim());
             }
         }
-        if (!unknown.isEmpty() && log.isWarnEnabled()) {
-            log.warn("[xuanji] 未知事件订阅名已忽略: {}（可选：{}）", unknown,
-                    String.join(", ", Intents.names(Intents.allSupported())));
+        if (!unknown.isEmpty()) {
+            // 拼错一个事件名就回退到"全部 intents"会放大订阅面，可能触发 4014 或收到
+            // 远超预期的事件；这里改为启动期 fail-fast，让配置错误立刻暴露。
+            throw new IllegalArgumentException("[xuanji] 未知事件订阅名: " + unknown
+                    + "（可选：" + String.join(", ", Intents.names(Intents.allSupported())) + "）");
         }
         return bits == 0 ? Intents.allSupported() : bits;
     }

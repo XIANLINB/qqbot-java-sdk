@@ -95,6 +95,21 @@ public final class Intents {
     }
 
     /**
+     * 推荐默认值：官方默认开放的频道位 + 群/单聊 + 互动。
+     * <p>
+     * 刻意不包含 GUILD_MESSAGES / FORUMS_EVENT / AUDIO_ACTION / MESSAGE_AUDIT 等私域位，
+     * 因为这些位需要先在开放平台申请；默认带上会导致 Identify 被拒（close 4014），
+     * 自动降级后又可能把群/单聊位一起裁掉，让机器人"连上但收不到消息"。
+     * 需要更多事件时用 {@code events} 显式列出，或使用 {@link #allSupported()}。
+     *
+     * @return intents
+     */
+    public static long recommended() {
+        return of(GUILDS, GUILD_MEMBERS, PUBLIC_GUILD_MESSAGES,
+                GROUP_AND_C2C_EVENT, INTERACTION);
+    }
+
+    /**
      * 官方默认开放权限的事件位（无需申请即可订阅）。
      *
      * @return GUILDS | GUILD_MEMBERS | PUBLIC_GUILD_MESSAGES

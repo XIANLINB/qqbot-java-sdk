@@ -89,4 +89,14 @@ class MsgSeqAllocatorTest {
         // 下一个应为 total+1
         assertEquals(total + 1, alloc.next("MSG"));
     }
+
+    @Test
+    void entriesAreBounded() {
+        MsgSeqAllocator allocator = new MsgSeqAllocator(60_000L, 64);
+        for (int i = 0; i < 2000; i++) {
+            allocator.next("msg-" + i);
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(allocator.size() <= 64,
+                "msg_seq 分配器必须有界，实际=" + allocator.size());
+    }
 }

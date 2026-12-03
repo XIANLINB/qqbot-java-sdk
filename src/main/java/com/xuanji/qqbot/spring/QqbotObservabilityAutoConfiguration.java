@@ -4,8 +4,10 @@ import com.xuanji.qqbot.ws.ConnectState;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -23,7 +25,8 @@ import org.springframework.context.annotation.Configuration;
  * 每个分支都用<b>字符串</b>形式的 {@code @ConditionalOnClass} 守卫——字符串条件按类名判断、
  * 不加载类，所以不匹配的那一支整类不会被加载，不会抛 NoClassDefFoundError。
  */
-@Configuration(proxyBeanMethods = false)
+@AutoConfiguration(after = XuanjiAutoConfiguration.class)
+@ConditionalOnBean(BotRegistry.class)
 @ConditionalOnProperty(prefix = "xuanji", name = "observability.enable", havingValue = "true", matchIfMissing = true)
 public class QqbotObservabilityAutoConfiguration {
 
@@ -39,6 +42,7 @@ public class QqbotObservabilityAutoConfiguration {
          * @return 健康检查
          */
         @Bean
+        @ConditionalOnMissingBean(QqbotHealthIndicator.class)
         public QqbotHealthIndicator qqbotHealthIndicator(BotRegistry registry) {
             return new QqbotHealthIndicator(registry);
         }
@@ -56,6 +60,7 @@ public class QqbotObservabilityAutoConfiguration {
          * @return 健康检查
          */
         @Bean
+        @ConditionalOnMissingBean(QqbotHealthContributor.class)
         public QqbotHealthContributor qqbotHealthContributor(BotRegistry registry) {
             return new QqbotHealthContributor(registry);
         }
@@ -70,8 +75,9 @@ public class QqbotObservabilityAutoConfiguration {
      */
     @Bean
     @ConditionalOnClass(MeterRegistry.class)
+    @ConditionalOnMissingBean(name = "qqbotMetricsBinding")
     public Object qqbotMetricsBinding(BotRegistry registry, ObjectProvider<MeterRegistry> meterRegistry) {
-        MeterRegistry mr = meterRegistry.getIfAvailable();
+        MeterRegistry mr = meterRegistry.getIfUnique();
         if (mr == null) {
             return new Object();
         }

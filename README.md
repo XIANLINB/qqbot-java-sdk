@@ -15,7 +15,7 @@
 **凭什么选它**
 
 - **只依赖 3 个库**（Jackson、slf4j、BouncyCastle），Spring 相关全部 `optional`，纯 Java 工程也能直接用
-- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、20 类事件
+- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、49 类事件
 - **排错不用猜**：内置 300 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
 - **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
 
@@ -42,14 +42,14 @@
 | 依赖 | 版本 |
 |------|------|
 | JDK | 17+ |
-| Spring Boot | 3.x / 4.x（CI 硬门禁 3.5.0 / 4.0.10；Boot 4 健康检查用独立适配类，spring-boot-health 以 provided 引入仅编译期） |
+| Spring Boot | 3.x / 4.x（CI 矩阵 3.5.0 / 4.0.10；Boot 4 健康检查用独立适配类，spring-boot-health 以 optional 引入仅编译期） |
 | Maven | 3.8+ |
 
 ```xml
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.0.1</version>
+    <version>1.1.1</version>
 </dependency>
 ```
 
@@ -67,7 +67,7 @@ xuanji:
       mode: websocket
       app-id: 你的AppID
       app-secret: 你的AppSecret
-      subscribe-all: true            # 默认 true = 订阅 SDK 全部支持事件
+      subscribe-all: true            # 默认：推荐集合（群/单聊 + 互动 + 官方默认开放位）
       # subscribe-all: false         # false 时必须填 events
       # events: [GROUP_AND_C2C_EVENT, GROUP_MEMBER_EVENT, INTERACTION]
       # event-pool-size: 4           # 该机器人独立事件线程池；不配则用共享池
@@ -95,9 +95,9 @@ xuanji:
   #   success: true
   #   slow-handler-ms: 1000
 
-  # 原始报文（默认开启；单条超过 4000 字符截断）
+  # 原始报文（默认关闭；单条超过 4000 字符截断；开启前请确认日志合规）
   # debug:
-  #   raw-payload: true
+  #   raw-payload: false
   #   raw-max-length: 4000
 ```
 
@@ -212,7 +212,7 @@ public void onNoAt(GroupMessageCreate msg) {
 | 群管理 | ✅ | 信息 / 成员 / 黑名单 / 禁言 / 入群申请与审批 / 自动审批策略 |
 | 菜单与面板 | ✅ | 自定义菜单、指令面板 CRUD 与投放 |
 | 机器人信息 | ✅ | 详情 / 分享链接 / 用户信息 |
-| 事件 | ✅ | 20 类事件 + 目录 + 运行时订阅 |
+| 事件 | ✅ | 49 类事件（47 可订阅）+ 目录 + 运行时订阅 |
 | WebSocket | ✅ | 心跳、Resume、分片、close code 决策、状态快照 |
 | Webhook | ✅ | Ed25519 验签、op=13、op=12 ACK |
 | 错误码 | ✅ | 300 条 + 中文建议 + 异常分型 |
@@ -223,16 +223,16 @@ public void onNoAt(GroupMessageCreate msg) {
 ```yaml
 bots:
   - name: botA
-    subscribe-all: true        # 默认：全部已知事件位（群/单聊 + 频道 + 私信 + 论坛 + 音频 + 审核）
+    subscribe-all: true        # 默认：推荐集合（群/单聊 + 互动 + 官方默认开放的频道位）
     # subscribe-all: false
     # events: [GROUP_AT_MESSAGE_CREATE, C2C_MESSAGE_CREATE, INTERACTION]   # 只订这几个
 ```
 
-> `subscribe-all: true` 会把官方 intents 表里**所有**已知位都带上。官方只对
-> `GUILDS` / `GUILD_MEMBERS` / `PUBLIC_GUILD_MESSAGES` 默认开放，其余（`GUILD_MESSAGES`、
-> `FORUMS_EVENT`、`AUDIO_ACTION`、`MESSAGE_AUDIT` 等）需要先在开放平台申请；
-> 带了无权限的位，Identify 会被拒（close 4014）且**整条连接起不来**。
-> 遇到这种情况把 `subscribe-all` 改成 `false`，用 `events` 只列已授权的位。
+> `subscribe-all: true` 默认使用**推荐集合**：`GUILDS`、`GUILD_MEMBERS`、`PUBLIC_GUILD_MESSAGES`、
+> `GROUP_AND_C2C_EVENT`、`INTERACTION`。刻意不默认带上需要申请的私域位（`GUILD_MESSAGES`、
+> `FORUMS_EVENT`、`AUDIO_ACTION`、`MESSAGE_AUDIT` 等），避免新机器人一启动就 4014。
+> 需要全部已知位时，用 `subscribe-all: false` + `events` 显式列出；事件名拼错会启动失败（不再回退到全部）。
+> 若群/单聊位未获授权，网关仍会 4014，SDK 会降级为官方默认开放位并 WARN，此时群消息不会推送。
 
 ```java
 // 查看全部事件：事件名 / 中文名 / intent / 可订阅 / 是否启用
@@ -267,20 +267,24 @@ long bits = bot.intents();
 | `xuanji.bots[].mode` | `websocket` | `websocket` / `webhook` |
 | `xuanji.bots[].app-id` | 环境变量 `QQBOT_APP_ID` | AppID |
 | `xuanji.bots[].app-secret` | 环境变量 `QQBOT_APP_SECRET` | AppSecret |
-| `xuanji.bots[].subscribe-all` | `true` | 订全部；`false` 时必须配 `events` |
+| `xuanji.bots[].subscribe-all` | `true` | 推荐集合；`false` 时必须配 `events` |
 | `xuanji.bots[].events` | — | 指定 intent 名（`subscribe-all: false` 生效） |
 | `xuanji.bots[].intents` | — | 旧字段，等价 `events` |
 | `xuanji.bots[].event-pool-size` | 共享池 | 该机器人独立事件线程池 |
 | `xuanji.bots[].path` | — | webhook 回调路径，`mode: webhook` 必配 |
-| `xuanji.webhook.path` | `/xuanji/webhook` | 全局回调路径兜底 |
+| `xuanji.webhook.path` | — | 全局回调路径兜底（旧单机器人写法默认 `/xuanji/webhook`） |
+| `xuanji.webhook.allow-validation` | `true` | 是否应答 op=13 地址验证；配置完成后可关 |
 | `xuanji.event.pool-size` | `8` | 共享事件池线程数；`0`=收包线程同步执行 |
 | `xuanji.event.queue-capacity` | `2000` | 排队上限，满则丢弃并告警 |
 | `xuanji.media.connect-timeout` | `60s` | 富媒体上传连接超时 |
 | `xuanji.media.request-timeout` | `60s` | 富媒体上传请求超时 |
 | `xuanji.media.retry` | `1` | 网络类失败重试次数（业务错误不重试） |
+| `xuanji.retry.max-retries` | `2` | API 重试次数（默认不重试 POST） |
+| `xuanji.retry.retry-post` | `false` | 是否允许重试 POST（仅幂等场景开启） |
+| `xuanji.observability.enable` | `true` | 有 Actuator/Micrometer 时启用健康与指标 |
 | `xuanji.log.success` | `true` | 成功日志开关 |
 | `xuanji.log.slow-handler-ms` | `1000` | 慢处理阈值；`0`=关闭 |
-| `xuanji.debug.raw-payload` | `true` | 打印原始报文与请求/响应体 |
+| `xuanji.debug.raw-payload` | `false` | 打印原始报文与请求/响应体（生产建议关闭） |
 | `xuanji.debug.raw-max-length` | `4000` | 原始报文单条截断长度；`0`=不截断 |
 | `xuanji.websocket.enable` / `app-id` / `app-secret` | — | 旧单机器人写法 |
 | `xuanji.websocket.subscribe-all` / `events` / `fail-fast` | `true` / — / `true` | 旧写法订阅与启动策略 |
@@ -303,7 +307,7 @@ long bits = bot.intents();
 |---|---|
 | 开发调试 | `logging.level.com.xuanji.qqbot: DEBUG` |
 | 只看异常 | `logging.level.com.xuanji.qqbot: WARN` |
-| 原始报文 | `xuanji.debug.raw-payload: true`（默认开，单条 4000 字符截断） |
+| 原始报文 | `xuanji.debug.raw-payload: true`（默认关闭，单条 4000 字符截断） |
 
 完整对照表见 `docs/guide/09-日志与排查.md`。
 
@@ -394,7 +398,7 @@ Markdown / 文本内可嵌入：
 - WebSocket 断线自动重连：优先 Resume 补发遗漏事件；按官方错误码表决策（连接过期续传 / 会话失效重鉴权 / 下架封禁停止重连并告警）
 - 心跳超时自动判死重连；重连退避 1s→60s 带抖动
 - 事件重复推送按 messageId 去重
-- Webhook：Ed25519 验签失败返回 401，地址验证（op=13）自动应答，`X-Bot-Appid` 路由
+- Webhook：Ed25519 验签失败返回 401，`X-Bot-Appid` 路由；op=13 只接受安全格式的 `plain_token` 与新鲜 `event_ts`，配置完成后建议 `xuanji.webhook.allow-validation: false`
 - 事件回调默认运行在 SDK 线程池（`xuanji.event.pool-size`，默认 8，有界队列），慢 handler 不阻塞收包
 - access_token 自动刷新；刷新瞬时失败且旧 token 未真过期时继续复用
 

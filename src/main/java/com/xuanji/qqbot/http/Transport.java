@@ -44,6 +44,20 @@ public interface Transport extends AutoCloseable {
             headers = headers == null ? Map.of() : Map.copyOf(headers);
             body = body == null ? new byte[0] : body;
         }
+
+        /**
+         * 脱敏 toString：Authorization 等请求头与请求体不能原样进日志/诊断。
+         *
+         * @return 安全描述
+         */
+        @Override
+        public String toString() {
+            Map<String, String> safe = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            headers.forEach((k, v) -> safe.put(k,
+                    k != null && k.equalsIgnoreCase("Authorization") ? "****" : v));
+            return "RawRequest[method=" + method + ", uri=" + uri
+                    + ", headers=" + safe + ", bodyBytes=" + body.length + "]";
+        }
     }
 
     /**
@@ -86,18 +100,46 @@ public interface Transport extends AutoCloseable {
     final class JdkTransport implements Transport {
         private final HttpClient client;
         private final Duration requestTimeout;
+        private final boolean ownsClient;
 
         /**
          * @param connectTimeout 连接超时
          * @param requestTimeout 单次请求超时
          */
         public JdkTransport(Duration connectTimeout, Duration requestTimeout) {
-            this.client = HttpClient.newBuilder()
+            this(HttpClient.newBuilder()
                     .connectTimeout(connectTimeout)
                     .version(HttpClient.Version.HTTP_1_1)
                     .followRedirects(HttpClient.Redirect.NORMAL)
-                    .build();
+                    .build(), requestTimeout, true);
+        }
+
+        /**
+         * 复用外部 HttpClient（多通道共享连接池/selector 线程）。
+         *
+         * @param client         共享 client
+         * @param requestTimeout 单次请求超时
+         * @param ownsClient     是否由本实例负责关闭 client
+         */
+        public JdkTransport(HttpClient client, Duration requestTimeout, boolean ownsClient) {
+            this.client = client;
             this.requestTimeout = requestTimeout;
+            this.ownsClient = ownsClient;
+        }
+
+        @Override
+        public void close() {
+            if (!ownsClient) {
+                return;
+            }
+            // JDK 21+ HttpClient 实现 AutoCloseable；JDK 17 上不会命中，属于尽力而为。
+            if (client instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (Exception ignored) {
+                    // 关闭失败不影响进程退出
+                }
+            }
         }
 
         @Override

@@ -368,6 +368,11 @@ public class XuanjiProperties {
         private String appSecret = "";
         /** 全局回调路径；bots[].path 未配置时兜底。空表示未配置（旧单机器人写法由 resolveBots 兜底历史默认） */
         private String path = "";
+        /**
+         * 是否应答 op=13 回调地址验证。默认 true（首次配置回调必须开启）；
+         * 回调验证完成后建议置 false，避免公开入口承担不必要的签名能力。
+         */
+        private boolean allowValidation = true;
 
         public boolean isEnable() {
             return enable;
@@ -400,12 +405,20 @@ public class XuanjiProperties {
         public void setPath(String path) {
             this.path = path;
         }
+
+        public boolean isAllowValidation() {
+            return allowValidation;
+        }
+
+        public void setAllowValidation(boolean allowValidation) {
+            this.allowValidation = allowValidation;
+        }
     }
 
     /** 调试开关。 */
     public static class Debug {
-        /** 是否打印原始报文（WS 与 Webhook 统一在 Events 输出），默认 true */
-        private boolean rawPayload = true;
+        /** 是否打印原始报文（WS 与 Webhook 统一在 Events 输出），默认 false，生产不建议开启 */
+        private boolean rawPayload = false;
         /** 原始报文单条最大长度（字符），默认 4000；<=0 不截断 */
         private int rawMaxLength = 4000;
 

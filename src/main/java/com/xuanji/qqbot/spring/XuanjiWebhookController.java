@@ -24,15 +24,20 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class XuanjiWebhookController {
     private static final Logger log = LoggerFactory.getLogger(XuanjiWebhookController.class);
+    /** 回调请求体上限：平台事件报文远小于该值，超过即拒绝，避免未认证请求打满堆。 */
+    private static final int MAX_BODY_BYTES = 1024 * 1024;
 
     private final BotRegistry registry;
+    private final boolean allowValidation;
     private final Map<String, WebhookCodec> codecs = new ConcurrentHashMap<>();
 
     /**
-     * @param registry 多机器人注册表
+     * @param registry        多机器人注册表
+     * @param allowValidation 是否允许应答 op=13 回调地址验证；初始化完成后可关闭
      */
-    public XuanjiWebhookController(BotRegistry registry) {
+    public XuanjiWebhookController(BotRegistry registry, boolean allowValidation) {
         this.registry = registry;
+        this.allowValidation = allowValidation;
     }
 
     /**
@@ -46,10 +51,18 @@ public class XuanjiWebhookController {
             response.setStatus(405);
             return;
         }
+        if (request.getContentLengthLong() > MAX_BODY_BYTES) {
+            response.setStatus(413);
+            return;
+        }
         String signature = request.getHeader("X-Signature-Ed25519");
         String timestamp = request.getHeader("X-Signature-Timestamp");
         String botAppid = request.getHeader("X-Bot-Appid");
-        byte[] rawBody = request.getInputStream().readAllBytes();
+        byte[] rawBody = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+        if (rawBody.length > MAX_BODY_BYTES) {
+            response.setStatus(413);
+            return;
+        }
 
         BotRegistry.Entry entry = resolveBot(botAppid);
         if (entry == null) {
@@ -60,14 +73,34 @@ public class XuanjiWebhookController {
         WebhookCodec codec = codecs.computeIfAbsent(entry.appId(),
                 k -> WebhookCodec.of(entry.appSecret()));
 
-        // op=13 回调地址验证
+        // op=13 回调地址验证：
+        //   1. 必须显式带 X-Bot-Appid（官方请求一定带），不能靠"仅一台 webhook"兜底；
+        //   2. 必须显式开启 allow-validation（初始化完成后可关闭）；
+        //   3. plain_token/event_ts 由 WebhookCodec 做格式与新鲜度校验，避免签名预言机。
         if (codec.isValidation(rawBody)) {
-            Map<String, String> resp = codec.validationResponse(rawBody);
+            if (botAppid == null || botAppid.isBlank()) {
+                log.warn("[{}][webhook] op=13 缺少 X-Bot-Appid，已拒绝", entry.tag());
+                response.setStatus(400);
+                return;
+            }
+            if (!allowValidation) {
+                log.warn("[{}][webhook] op=13 已关闭（xuanji.webhook.allow-validation=false）", entry.tag());
+                response.setStatus(403);
+                return;
+            }
+            Map<String, String> resp;
+            try {
+                resp = codec.validationResponse(rawBody);
+            } catch (IllegalArgumentException e) {
+                log.warn("[{}][webhook] op=13 参数非法: {}", entry.tag(), e.getMessage());
+                response.setStatus(400);
+                return;
+            }
             log.info("[{}][webhook] 回调地址验证通过", entry.tag());
             writeJson(response, 200, resp);
             return;
         }
-        // Ed25519 验签
+        // Ed25519 验签：普通事件必须先验签，再解析/分发
         if (!codec.verify(signature, timestamp, rawBody)) {
             log.warn("[{}][webhook] 验签失败 path={}", entry.tag(), request.getRequestURI());
             response.setStatus(401);

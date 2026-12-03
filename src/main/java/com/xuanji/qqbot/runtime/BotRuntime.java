@@ -51,19 +51,31 @@ public final class BotRuntime {
      * @param shard     WebSocket 分片 [index, num]，null 视为 [0,1]
      * @return 网关守护
      */
-    public GatewaySupervisor connect(long intents, boolean failFast, int[] shard) {
+    public synchronized GatewaySupervisor connect(long intents, boolean failFast, int[] shard) {
         if (supervisor != null) {
             throw new IllegalStateException("网关已连接");
         }
         int[] effectiveShard = shard == null || shard.length != 2 ? new int[]{0, 1} : shard;
         GatewaySupervisor sup = new GatewaySupervisor(gatewayApi, tokenSource::accessToken, intents, events,
                 effectiveShard, "websocket/" + options.credentials().appId(), options.connectListener());
-        if (failFast) {
-            sup.startAndAwait();
-        } else {
-            sup.startBackground();
-        }
+        // 先登记再等待：startAndAwait 失败时会触发 onDead -> 后台重连，
+        // 若此时还没登记，Bot.close() 将无法关闭这个孤儿守护，造成重复连接/事件。
         this.supervisor = sup;
+        try {
+            if (failFast) {
+                sup.startAndAwait();
+            } else {
+                sup.startBackground();
+            }
+        } catch (RuntimeException e) {
+            try {
+                sup.close();
+            } catch (RuntimeException ignored) {
+                // 关闭失败不掩盖原始异常
+            }
+            this.supervisor = null;
+            throw e;
+        }
         return sup;
     }
 

@@ -44,10 +44,14 @@
         <junit.version>5.11.4</junit.version>
         <bouncycastle.version>1.78.1</bouncycastle.version>
         <spring-boot.version>3.5.0</spring-boot.version>
+        <!-- Boot 3 健康接口只在编译期需要；显式固定，避免 -Dspring-boot.version=4.x 时
+             整个 Boot 3 适配类因缺少 org.springframework.boot.actuate.health 而编译失败 -->
+        <spring-boot3.version>3.5.0</spring-boot3.version>
         <!-- Boot 4 健康检查适配类只用它编译（spring-boot-health 从 Boot 4 才开始存在） -->
         <spring-boot4-health.version>4.0.10</spring-boot4-health.version>
-        <!-- maven-gpg-plugin 从环境变量读取口令 -->
+        <!-- maven-gpg-plugin 从环境变量读取口令；keyname 可用 -Dgpg.keyname 覆盖 -->
         <gpg.passphrase>${env.MAVEN_GPG_PASSPHRASE}</gpg.passphrase>
+        <gpg.keyname>797BEB17E74F015C3288FEAA51C2C4203DAD7050</gpg.keyname>
     </properties>
 
     <dependencyManagement>
@@ -95,15 +99,13 @@
             <artifactId>spring-boot-configuration-processor</artifactId>
             <optional>true</optional>
         </dependency>
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-web</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <!-- Actuator 健康检查（可选）：业务工程引入 actuator 时自动生效 -->
+        <!-- Actuator 健康检查（可选）：业务工程引入 actuator 时自动生效。
+             版本固定为 Boot 3：QqbotHealthIndicator 的实现接口只存在于 Boot 3 的 actuator，
+             Boot 4 由 spring-boot-health 提供新的 contributor 包（见下）。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-actuator</artifactId>
+            <version>${spring-boot3.version}</version>
             <optional>true</optional>
         </dependency>
         <!-- Micrometer 指标（可选）：业务工程引入 micrometer 时自动生效 -->
@@ -124,7 +126,7 @@
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>
-            <optional>true</optional>
+            <scope>provided</scope>
         </dependency>
 
         <dependency>
@@ -188,6 +190,9 @@
                     <doclint>none</doclint>
                     <failOnError>false</failOnError>
                     <quiet>true</quiet>
+                    <!-- 统一到 target/javadoc，避免 Windows/CI 上 reports/apidocs 的权限差异 -->
+                    <reportOutputDirectory>${project.build.directory}/javadoc</reportOutputDirectory>
+                    <outputDirectory>${project.build.directory}/javadoc</outputDirectory>
                 </configuration>
                 <executions>
                     <execution>
@@ -198,41 +203,55 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-gpg-plugin</artifactId>
-                <version>3.2.7</version>
-                <configuration>
-                    <!-- 指定用于签名的 GPG 密钥（长 key id） -->
-                    <keyname>797BEB17E74F015C3288FEAA51C2C4203DAD7050</keyname>
-                    <gpgArguments>
-                        <arg>--pinentry-mode</arg>
-                        <arg>loopback</arg>
-                    </gpgArguments>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>sign-artifacts</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>sign</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <!-- 上传到 Maven Central（Central Portal） -->
-            <plugin>
-                <groupId>org.sonatype.central</groupId>
-                <artifactId>central-publishing-maven-plugin</artifactId>
-                <version>0.8.0</version>
-                <extensions>true</extensions>
-                <configuration>
-                    <publishingServerId>central</publishingServerId>
-                    <autoPublish>true</autoPublish>
-                    <waitUntil>published</waitUntil>
-                </configuration>
-            </plugin>
         </plugins>
     </build>
+
+    <!--
+      发布专用 profile：GPG 签名与 Central 发布只在显式 -Prelease 时启用。
+      这样 CI 的 verify / 本地日常构建不需要私钥，也不会在 verify 阶段误签名。
+      发布命令：./mvnw -B -ntp -Prelease clean deploy
+    -->
+    <profiles>
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.7</version>
+                        <configuration>
+                            <keyname>${gpg.keyname}</keyname>
+                            <gpgArguments>
+                                <arg>--pinentry-mode</arg>
+                                <arg>loopback</arg>
+                            </gpgArguments>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+
+                    <!-- 上传到 Maven Central（Central Portal） -->
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.8.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -3,6 +3,8 @@ package com.xuanji.qqbot.spring;
 import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.event.Event;
 import com.xuanji.qqbot.event.Events;
+import com.xuanji.qqbot.event.GroupAtMessageCreate;
+import com.xuanji.qqbot.event.GroupMessageCreate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -82,7 +84,10 @@ public class XuanjiListenerRegistrar
             int[] count = {0};
             // 方法顺序：方法上的 @Order，默认最后；同名方法按名称稳定排序
             List<Method> methods = new ArrayList<>();
-            ReflectionUtils.doWithMethods(bean.getClass(), methods::add);
+            // getUniqueDeclaredMethods 会去掉被重写的父类方法；doWithMethods 会把
+            // 父类与子类的同名重写方法都收进来，导致同一条事件触发两次。
+            methods.addAll(java.util.Arrays.asList(
+                    ReflectionUtils.getUniqueDeclaredMethods(bean.getClass())));
             methods.sort(java.util.Comparator
                     .comparingInt(XuanjiListenerRegistrar::methodOrder)
                     .thenComparing(Method::getName));
@@ -115,6 +120,10 @@ public class XuanjiListenerRegistrar
      * 把单个方法注册到全部机器人，返回日志描述；非事件方法返回 null。
      */
     private String register(BotRegistry registry, Object bean, Method method) {
+        XuanjiListener legacy = method.getAnnotation(XuanjiListener.class);
+        if (legacy != null) {
+            return registerLegacy(registry, bean, method, legacy);
+        }
         boolean any = method.isAnnotationPresent(AnyEvent.class);
         XuanjiEventBindings.Binding binding = any ? null : XuanjiEventBindings.find(method);
         if (!any && binding == null) {
@@ -137,12 +146,19 @@ public class XuanjiListenerRegistrar
         if (requireAtBot && requireNotAtBot) {
             throw new IllegalStateException("@Command 的 at=REQUIRED 与 at=NOT 不能同时使用: " + method);
         }
-        if ((requireAtBot || requireNotAtBot) && binding != null
-                && !binding.eventType().isAssignableFrom(com.xuanji.qqbot.event.GroupMessageCreate.class)
-                && !binding.eventType().isAssignableFrom(com.xuanji.qqbot.event.GroupAtMessageCreate.class)) {
-            log.warn("[xuanji] 方法 {} 的事件 {} 不支持 at 判断，该属性已忽略",
-                    method.getName(), binding.eventName());
+        // at 语义只对群消息有意义；其他事件上如果仍执行过滤，handler 会永不触发。
+        // 这里不是"忽略日志"，而是真正把过滤器关掉。
+        boolean atSupported = binding != null
+                && (GroupMessageCreate.class.isAssignableFrom(binding.eventType())
+                || GroupAtMessageCreate.class.isAssignableFrom(binding.eventType()));
+        if ((requireAtBot || requireNotAtBot) && !atSupported) {
+            log.warn("[xuanji] 方法 {} 的事件 {} 不支持 at 判断，已关闭该过滤条件",
+                    method.getName(), binding == null ? "ANY" : binding.eventName());
+            requireAtBot = false;
+            requireNotAtBot = false;
         }
+        final boolean filterAtRequired = requireAtBot;
+        final boolean filterAtNot = requireNotAtBot;
 
         for (BotRegistry.Entry e : registry.all()) {
             final Bot bot = e.bot();
@@ -172,10 +188,10 @@ public class XuanjiListenerRegistrar
                             && !binding.eventName().equals(event.type())) {
                         return;
                     }
-                    if (requireAtBot && !isAtBot(event)) {
+                    if (filterAtRequired && !isAtBot(event)) {
                         return;
                     }
-                    if (requireNotAtBot && isAtBot(event)) {
+                    if (filterAtNot && isAtBot(event)) {
                         return;
                     }
                     String content = extractor.apply(event);
@@ -189,10 +205,47 @@ public class XuanjiListenerRegistrar
 
         String target = any ? "@AnyEvent"
                 : binding.eventName() != null ? binding.eventName() : binding.eventType().getSimpleName();
-        String flags = (requireAtBot ? ",at=REQUIRED" : "") + (requireNotAtBot ? ",at=NOT" : "");
+        String flags = (filterAtRequired ? ",at=REQUIRED" : "") + (filterAtNot ? ",at=NOT" : "");
         String cmdInfo = commands.isEmpty() ? "" : ",cmd" + commands.size();
         String flagPart = flags.isEmpty() ? "" : flags;
         return method.getName() + "[" + target + flagPart + cmdInfo + "]";
+    }
+
+    /**
+     * 旧版 {@link XuanjiListener} 绑定：按事件名注册，首参类型做二次过滤。
+     * <p>
+     * 该注解此前没有任何处理代码，方法会静默不触发；这里补上实现，保证公开 API 名实相符。
+     */
+    private String registerLegacy(BotRegistry registry, Object bean, Method method, XuanjiListener legacy) {
+        String eventName = legacy.value() == null ? "" : legacy.value().trim();
+        if (eventName.isEmpty()) {
+            log.warn("[xuanji] @XuanjiListener 方法 {} 未指定事件名，已跳过", method.getName());
+            return null;
+        }
+        Class<?>[] params = method.getParameterTypes();
+        if (params.length == 0) {
+            throw new IllegalStateException("事件方法至少需要一个事件参数: " + method);
+        }
+        boolean injectBot = false;
+        for (int i = 1; i < params.length; i++) {
+            if (params[i] == Bot.class) {
+                injectBot = true;
+            }
+        }
+        final String type = eventName.toUpperCase(java.util.Locale.ROOT);
+        final Class<?> eventType = params[0];
+        final boolean inject = injectBot;
+        method.setAccessible(true);
+        for (BotRegistry.Entry e : registry.all()) {
+            final Bot bot = e.bot();
+            bot.events().on(type, event -> {
+                if (event == null || (eventType != Event.class && !eventType.isInstance(event))) {
+                    return;
+                }
+                invoke(bean, method, event, bot, inject, null);
+            });
+        }
+        return method.getName() + "[" + type + "]";
     }
 
     private static boolean isAtBot(Event event) {

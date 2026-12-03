@@ -35,4 +35,14 @@ public record AccessToken(
     public long remainingSeconds(Instant now) {
         return Math.max(0, java.time.Duration.between(now, expiresAt).toSeconds());
     }
+
+    /**
+     * 避免日志/诊断把 access_token 原样打印出来。
+     *
+     * @return 脱敏描述
+     */
+    @Override
+    public String toString() {
+        return "AccessToken[token=****, expiresAt=" + expiresAt + "]";
+    }
 }

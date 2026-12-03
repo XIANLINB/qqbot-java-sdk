@@ -26,6 +26,14 @@ transitively through Maven.
     VMware / Pivotal — Apache License 2.0
     https://spring.io/
 
+  * Micrometer (optional, only for metrics when the consumer provides it)
+    VMware / Pivotal — Apache License 2.0
+    https://micrometer.io/
+
+  * Jakarta Servlet API (optional/provided, only for Servlet-based webhook hosting)
+    Eclipse Foundation — EPL-2.0 / GPL-2.0 with Classpath Exception
+    https://jakarta.ee/specifications/servlet/
+
 Trademarks
 ----------
 "QQ" and "QQ 机器人" are trademarks of Tencent. This project is an independent,

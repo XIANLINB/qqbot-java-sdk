@@ -36,6 +36,17 @@ public final class BotRegistry implements AutoCloseable {
      * @param entry name/appId/mode/bot/intents
      */
     public synchronized void register(Entry entry) {
+        java.util.Objects.requireNonNull(entry, "entry");
+        Entry sameName = byName.get(entry.name());
+        if (sameName != null) {
+            throw new IllegalStateException("机器人 name 重复: " + entry.name()
+                    + "（已有 appId=" + sameName.appId() + "）");
+        }
+        Entry sameAppId = byAppId.get(entry.appId());
+        if (sameAppId != null) {
+            throw new IllegalStateException("机器人 app-id 重复: " + entry.appId()
+                    + "（已有 name=" + sameAppId.name() + "）");
+        }
         byName.put(entry.name(), entry);
         byAppId.put(entry.appId(), entry);
     }

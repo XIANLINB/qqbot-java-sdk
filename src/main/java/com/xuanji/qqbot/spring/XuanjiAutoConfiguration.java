@@ -6,13 +6,19 @@ import com.xuanji.qqbot.log.SdkLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.lang.Nullable;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -43,12 +49,15 @@ public class XuanjiAutoConfiguration {
      * @return 注册表
      */
     @Bean(name = "xuanjiBotRegistry", destroyMethod = "close")
+    @ConditionalOnMissingBean(BotRegistry.class)
     public BotRegistry xuanjiBotRegistry(XuanjiProperties props,
+                                         @Qualifier("xuanjiEventExecutor")
                                          ObjectProvider<ExecutorService> eventExecutorProvider) {
         ExecutorService eventExecutor = eventExecutorProvider.getIfAvailable();
         SdkLog.setSuccessEnabled(props.getLog().isSuccess());
         SdkLog.setSlowThresholdMs(props.getLog().getSlowHandlerMs());
         SdkLog.setRawMaxLength(props.getDebug().getRawMaxLength());
+        validateBotEntries(props.resolveBots(), props.getWebhook().getPath());
         BotRegistry registry = new BotRegistry();
         for (XuanjiProperties.BotEntry e : props.resolveBots()) {
             String appId = e.getAppId();
@@ -67,16 +76,16 @@ public class XuanjiAutoConfiguration {
                         "[xuanji] 机器人 " + e.getName() + " 使用 webhook 方式必须配置回调路径："
                                 + "xuanji.bots[].path（推荐）或 xuanji.webhook.path");
             }
-            // 事件订阅：subscribe-all=true（默认）订阅全部；false 则必须显式列出 events
+            // 事件订阅：websocket 且 subscribe-all=false 时必须显式列出 events
             java.util.List<String> events = e.resolveEvents();
-            if (!e.isSubscribeAll() && events.isEmpty()) {
+            if (!webhook && !e.isSubscribeAll() && events.isEmpty()) {
                 throw new IllegalStateException("[xuanji] 机器人 " + e.getName()
                         + " 配置了 subscribe-all: false，但没有填写 events（可选项："
                         + String.join(", ", com.xuanji.qqbot.event.Intents.names(
                         com.xuanji.qqbot.event.Intents.allSupported())) + "）");
             }
-            long intents = e.isSubscribeAll()
-                    ? com.xuanji.qqbot.event.Intents.allSupported()
+            long intents = webhook ? 0L : e.isSubscribeAll()
+                    ? com.xuanji.qqbot.event.Intents.recommended()
                     : XuanjiWebsocketAutoConfiguration.resolveIntents(events);
 
             // 启动期权限提示：官方只对 GUILDS / GUILD_MEMBERS / PUBLIC_GUILD_MESSAGES 默认开放，
@@ -97,7 +106,8 @@ public class XuanjiAutoConfiguration {
             // 线程池：默认共享；配了 event-pool-size 的机器人用独立池（避免互相拖累）
             Integer ownPoolSize = e.getEventPoolSize();
             if (ownPoolSize != null && ownPoolSize > 0) {
-                ExecutorService own = newEventPool(ownPoolSize, e.getName());
+                ExecutorService own = newEventPool(ownPoolSize, e.getName(),
+                        props.getEvent().getQueueCapacity());
                 registry.registerPool(own);
                 builder.eventExecutor(own);
             } else if (eventExecutor != null) {
@@ -131,16 +141,69 @@ public class XuanjiAutoConfiguration {
     }
 
     /**
+     * 启动期配置校验：模式、名称/AppID 唯一、webhook 路径。
+     * <p>
+     * 这些错误以前会在注册表里静默覆盖（同名机器人丢一台、连接泄漏），
+     * 或在运行期表现为"机器人连不上/收不到事件"，因此改为启动即失败。
+     *
+     * @param entries    机器人配置
+     * @param globalPath 全局 webhook 兜底路径
+     */
+    static void validateBotEntries(List<XuanjiProperties.BotEntry> entries, String globalPath) {
+        Map<String, String> names = new HashMap<>();
+        Map<String, String> appIds = new HashMap<>();
+        for (XuanjiProperties.BotEntry e : entries) {
+            String mode = e.getMode() == null ? "" : e.getMode().trim().toLowerCase(Locale.ROOT);
+            if (!mode.equals("websocket") && !mode.equals("webhook")) {
+                throw new IllegalStateException("[xuanji] 机器人 " + e.getName()
+                        + " 的 mode 非法：'" + e.getMode() + "'，只能是 websocket 或 webhook");
+            }
+            String appId = e.getAppId();
+            String secret = e.getAppSecret();
+            if (appId.isBlank() || secret.isBlank()) {
+                // 缺凭据的条目会被跳过，不参与唯一性校验
+                continue;
+            }
+            String name = e.getName();
+            String prev = names.putIfAbsent(name, appId);
+            if (prev != null) {
+                throw new IllegalStateException("[xuanji] 机器人 name 重复：'" + name
+                        + "'（appId=" + prev + " 与 " + appId + "），请为每台机器人配置唯一 name");
+            }
+            prev = appIds.putIfAbsent(appId, name);
+            if (prev != null) {
+                throw new IllegalStateException("[xuanji] 机器人 app-id 重复：" + appId
+                        + "（name=" + prev + " 与 " + name + "），同一 AppID 不能创建两台机器人");
+            }
+            if (mode.equals("webhook")) {
+                String path = e.getPath();
+                if (path == null || path.isBlank()) {
+                    path = globalPath;
+                }
+                if (path == null || path.isBlank()) {
+                    throw new IllegalStateException("[xuanji] 机器人 " + name
+                            + " 使用 webhook 方式必须配置回调路径：xuanji.bots[].path 或 xuanji.webhook.path");
+                }
+                if (!path.startsWith("/")) {
+                    throw new IllegalStateException("[xuanji] 机器人 " + name
+                            + " 的 webhook path 必须以 / 开头：" + path);
+                }
+            }
+        }
+    }
+
+    /**
      * 新建事件线程池（有界队列 + 丢弃告警 + 命名线程）。
      *
      * @param poolSize 线程数
      * @param name     机器人名称（线程名用）
+     * @param queueCapacity 队列容量
      * @return 线程池
      */
-    private static ExecutorService newEventPool(int poolSize, String name) {
+    private static ExecutorService newEventPool(int poolSize, String name, int queueCapacity) {
         AtomicInteger idx = new AtomicInteger();
         AtomicInteger rejected = new AtomicInteger();
-        int capacity = 2000;
+        int capacity = Math.max(1, queueCapacity);
         String prefix = "xuanji-event-" + (name == null || name.isBlank() ? "" : name + "-");
         return new ThreadPoolExecutor(poolSize, poolSize, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(capacity), r -> {
@@ -206,6 +269,7 @@ public class XuanjiAutoConfiguration {
      * @return 线程池或 null
      */
     @Bean(name = "xuanjiEventExecutor", destroyMethod = "shutdown")
+    @ConditionalOnMissingBean(name = "xuanjiEventExecutor")
     @Nullable
     public ExecutorService xuanjiEventExecutor(XuanjiProperties props) {
         int n = Math.max(0, props.getEvent().getPoolSize());

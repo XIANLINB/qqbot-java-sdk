@@ -31,6 +31,8 @@ public final class ProactiveThrottle {
     private static final long WINDOW_MS = 60_000L;
     /** 默认最长等待 */
     private static final Duration DEFAULT_MAX_WAIT = Duration.ofSeconds(30);
+    /** 内存上限：每个（关系/ bot 维度）一个 bucket，长跑不能无限增长 */
+    private static final int MAX_BUCKETS = 4096;
 
     private final ProactiveLimits limits;
     private final Clock clock;
@@ -185,8 +187,22 @@ public final class ProactiveThrottle {
 
     private Bucket bucket(String key) {
         Bucket b = buckets.computeIfAbsent(key, k -> new Bucket());
+        b.lastTouched = clock.millis();
         prune(b);
+        if (buckets.size() > MAX_BUCKETS) {
+            purgeBuckets();
+        }
         return b;
+    }
+
+    private void purgeBuckets() {
+        int target = Math.max(buckets.size() - MAX_BUCKETS, MAX_BUCKETS / 4);
+        buckets.entrySet().stream()
+                .sorted(java.util.Comparator.comparingLong(e -> e.getValue().lastTouched))
+                .limit(target)
+                .map(java.util.Map.Entry::getKey)
+                .toList()
+                .forEach(buckets::remove);
     }
 
     private void prune(Bucket b) {
@@ -206,5 +222,6 @@ public final class ProactiveThrottle {
         private final Deque<Long> window = new ArrayDeque<>();
         private LocalDate day = LocalDate.MIN;
         private int dayCount;
+        private long lastTouched;
     }
 }

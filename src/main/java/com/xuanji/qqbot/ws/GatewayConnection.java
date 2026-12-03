@@ -78,8 +78,8 @@ public final class GatewayConnection implements AutoCloseable {
 
     static GatewayConnection open(String wssUrl, String accessToken, long intents, Events events,
                                   int[] shard, SessionState restore, String botTagBase,
+                                  HttpClient client,
                                   java.util.function.Consumer<Disconnect> onDead) {
-        HttpClient client = HttpClient.newBuilder().build();
         ListenerHolder holder = new ListenerHolder();
         CompletableFuture<WebSocket> future = client.newWebSocketBuilder()
                 .buildAsync(URI.create(wssUrl), holder);
@@ -102,7 +102,7 @@ public final class GatewayConnection implements AutoCloseable {
 
     static GatewayConnection connect(GatewayApi gateway, String accessToken, long intents, Events events) {
         return open(resolveUrl(gateway), accessToken, intents, events, new int[]{0, 1}, null,
-                "websocket", d -> {
+                "websocket", HttpClient.newBuilder().build(), d -> {
                 });
     }
 
@@ -255,6 +255,12 @@ public final class GatewayConnection implements AutoCloseable {
             return;
         }
         cancelTimer(heartbeat);
+        // 握手期断开也必须唤醒 awaitReady，否则调用方要等满 30s，
+        // 且单线程重连 worker 会被阻塞，下一次重连只能排队。
+        if (!ready.isDone()) {
+            ready.completeExceptionally(new QqBotException("连接失效: " + reason
+                    + (closeCode > 0 ? " (close=" + closeCode + ")" : "")));
+        }
         log.info("[{}] 连接失效: {}{}", botTag(), reason,
                 closeCode > 0 ? " (close=" + closeCode + ")" : "");
         try {

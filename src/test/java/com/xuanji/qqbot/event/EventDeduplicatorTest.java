@@ -32,6 +32,20 @@ class EventDeduplicatorTest {
         assertTrue(d.isDuplicate(new GroupAddRobot("G1", null, null, "OP", 0L, "ENV-JOIN")));
     }
 
+    @Test
+    void differentEventTypesOnSameMessageAreNotDuplicates() {
+        EventDeduplicator d = new EventDeduplicator();
+        ChannelMessageEvent create = new ChannelMessageEvent("MESSAGE_CREATE", "E1", "M1", "C1", "G1",
+                "hi", null, "t", false, null);
+        ChannelRawEvent reaction = new ChannelRawEvent("MESSAGE_REACTION_ADD", "E2", "G1", "C1", "U1", "M1", null);
+        ChannelMessageDelete delete = new ChannelMessageDelete("MESSAGE_DELETE", "E3", "M1", "C1", "G1", null);
+
+        assertFalse(d.isDuplicate(create));
+        assertFalse(d.isDuplicate(reaction), "表情表态不能被消息事件误判为重复");
+        assertFalse(d.isDuplicate(delete), "消息删除不能被消息事件误判为重复");
+        assertTrue(d.isDuplicate(reaction), "同类型同 id 仍应去重");
+    }
+
     private static Event sample(String msgId, String envelopeId) {
         return new GroupMessageCreate(
                 msgId, null, "你好", "g", "g", null, "t", 0,

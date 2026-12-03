@@ -44,7 +44,7 @@ class WebhookCodecTest {
     void validationResponseIsVerifiable() {
         WebhookCodec codec = WebhookCodec.of(SECRET);
         String plain = "Arq0D5A61EgUu4OxUvOp";
-        String ts = "1725442341";
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
         Map<String, String> resp = codec.validationResponse(
                 body("{\"op\":13,\"d\":{\"plain_token\":\"" + plain + "\",\"event_ts\":\"" + ts + "\"}}"));
         assertEquals(plain, resp.get("plain_token"));
@@ -52,6 +52,29 @@ class WebhookCodecTest {
         byte[] sig = HexFormat.of().parseHex(resp.get("signature"));
         assertTrue(Ed25519.verifyWithSecret(SECRET,
                 (ts + plain).getBytes(StandardCharsets.UTF_8), sig), "验证响应的签名应可被同一 secret 验签");
+    }
+
+    /**
+     * 安全回归：不能把任意事件 JSON 当作 plain_token 让服务端签名。
+     * 否则攻击者可用 op=13 取得「timestamp + 伪造事件体」的合法签名，再伪造 op=0 事件。
+     */
+    @Test
+    void validationRejectsJsonLikePlainToken() {
+        WebhookCodec codec = WebhookCodec.of(SECRET);
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
+        String forged = "{\"op\":0,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"d\":{\"content\":\"pwn\"}}";
+        String json = com.xuanji.qqbot.json.Json.write(Map.of("op", 13,
+                "d", Map.of("plain_token", forged, "event_ts", ts)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> codec.validationResponse(body(json)));
+    }
+
+    @Test
+    void validationRejectsStaleTimestamp() {
+        WebhookCodec codec = WebhookCodec.of(SECRET);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> codec.validationResponse(
+                        body("{\"op\":13,\"d\":{\"plain_token\":\"Arq0D5A61EgUu4OxUvOp\",\"event_ts\":\"1725442341\"}}")));
     }
 
     @Test

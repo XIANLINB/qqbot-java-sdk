@@ -58,13 +58,18 @@ public final class EventDeduplicator {
     }
 
     private String keyOf(Event event) {
+        // 去重键必须包含事件类型：频道域的删除/表态/审核事件会复用同一个消息 id
+        // （MESSAGE_CREATE 的 d.id、REACTION 的 target_id、DELETE 的 id 可能相同），
+        // 只用 messageId 会把后到的事件误判成重复而静默丢弃。
+        String type = event.type();
+        String prefix = type == null || type.isBlank() ? "" : type + ":";
         String msgId = event.messageId();
         if (msgId != null && !msgId.isBlank()) {
-            return "m:" + msgId;
+            return "m:" + prefix + msgId;
         }
         String eventId = event.eventId();
         if (eventId != null && !eventId.isBlank()) {
-            return "e:" + eventId;
+            return "e:" + prefix + eventId;
         }
         return null;
     }

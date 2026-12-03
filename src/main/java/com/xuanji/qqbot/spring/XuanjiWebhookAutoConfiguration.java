@@ -7,7 +7,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,17 +25,22 @@ import java.util.Set;
  * 处理逻辑统一交给 {@link XuanjiWebhookController}（按 X-Bot-Appid 头路由到具体机器人）。
  */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnClass(name = "jakarta.servlet.http.HttpServlet")
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "xuanji", name = "webhook.enable", havingValue = "true", matchIfMissing = true)
 public class XuanjiWebhookAutoConfiguration {
     private static final Logger log = LoggerFactory.getLogger(XuanjiWebhookAutoConfiguration.class);
 
     /**
      * @param registry 多机器人注册表
+     * @param props    配置（allow-validation）
      * @return 处理器
      */
     @Bean
-    public XuanjiWebhookController xuanjiWebhookController(BotRegistry registry) {
-        return new XuanjiWebhookController(registry);
+    @ConditionalOnMissingBean
+    public XuanjiWebhookController xuanjiWebhookController(BotRegistry registry,
+                                                           XuanjiProperties props) {
+        return new XuanjiWebhookController(registry, props.getWebhook().isAllowValidation());
     }
 
     /**
@@ -43,6 +51,7 @@ public class XuanjiWebhookAutoConfiguration {
      * @return Servlet 注册
      */
     @Bean
+    @ConditionalOnMissingBean(name = "xuanjiWebhookServlet")
     public ServletRegistrationBean<HttpServlet> xuanjiWebhookServlet(XuanjiWebhookController controller,
                                                                      BotRegistry registry) {
         Set<String> paths = new LinkedHashSet<>();

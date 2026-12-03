@@ -269,9 +269,17 @@ public final class MediaApi {
             if (size > HARD_LIMIT) {
                 throw new IllegalArgumentException("文件超过 200MB 硬限制: " + file);
             }
-            byte[] all = Files.readAllBytes(file);
-            return uploadChunkedBytes(scope, openid, fileType, all,
-                    fileName != null ? fileName : file.getFileName().toString());
+            String name = fileName != null && !fileName.isBlank()
+                    ? fileName
+                    : (file.getFileName() == null ? "file.bin" : file.getFileName().toString());
+            Digests digests = digestFile(file);
+            UploadPrepare prepare = prepareUpload(scope, openid, fileType, size, name, digests);
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                    file, java.nio.file.StandardOpenOption.READ)) {
+                uploadParts(scope, openid, prepare, size,
+                        (slot, from, len) -> readFully(channel, from, len));
+            }
+            return mergeUpload(scope, openid, fileType, name, prepare.uploadId());
         } catch (IOException e) {
             throw new TransportException("读取本地文件失败: " + file, e);
         }
@@ -291,21 +299,35 @@ public final class MediaApi {
         requireOpenid(openid);
         Objects.requireNonNull(data, "data");
         String name = fileName == null || fileName.isBlank() ? "file.bin" : fileName;
+        Digests digests = new Digests(md5Hex(data), sha1Hex(data),
+                md5HexPrefix(data, MD5_10M), data.length);
+        UploadPrepare prepare = prepareUpload(scope, openid, fileType, data.length, name, digests);
+        uploadParts(scope, openid, prepare, data.length, (slot, from, len) ->
+                java.util.Arrays.copyOfRange(data, (int) from, (int) Math.min(data.length, from + len)));
+        return mergeUpload(scope, openid, fileType, name, prepare.uploadId());
+    }
 
+    private UploadPrepare prepareUpload(Scope scope, String openid, FileType fileType,
+                                        long size, String name, Digests digests) {
         Map<String, Object> prepareBody = new LinkedHashMap<>();
         prepareBody.put("file_type", fileType.code());
-        prepareBody.put("file_size", String.valueOf(data.length));
+        prepareBody.put("file_size", String.valueOf(size));
         prepareBody.put("file_name", name);
-        prepareBody.put("md5", md5Hex(data));
-        prepareBody.put("sha1", sha1Hex(data));
-        prepareBody.put("md5_10m", md5HexPrefix(data, MD5_10M));
+        prepareBody.put("md5", digests.md5());
+        prepareBody.put("sha1", digests.sha1());
+        prepareBody.put("md5_10m", digests.md5_10m());
 
         UploadPrepare prepare = withRetry("分片准备",
                 () -> api.post(uploadPreparePath(scope, openid), prepareBody, UploadPrepare.class));
         if (prepare == null || prepare.uploadId() == null || prepare.uploadId().isBlank()) {
             throw new QqBotException("upload_prepare 未返回 upload_id");
         }
+        return prepare;
+    }
 
+    /** 平台分片只要求“第几块”与文件偏移一致；这里统一按列表位置算偏移。 */
+    private void uploadParts(Scope scope, String openid, UploadPrepare prepare,
+                             long totalSize, PartReader reader) {
         List<UploadPrepare.UploadPart> parts = orderParts(
                 prepare.parts() == null ? List.of() : prepare.parts());
         int concurrency = prepare.uploadConfig() == null ? 1 : prepare.uploadConfig().concurrencyOrDefault();
@@ -317,15 +339,21 @@ public final class MediaApi {
                 final int slotIndex = slot;
                 futures.add(pool.submit(() -> {
                     long block = parseLongSafe(part.blockSize(), prepare.blockSizeBytes());
-                    // 偏移按「第几块」算，不用平台返回的 index：平台 index 从 1 开始，按它算会整体错位一块
-                    int from = (int) Math.min((long) slotIndex * block, data.length);
-                    int to = (int) Math.min(data.length, from + block);
-                    if (from >= data.length) {
+                    long from = (long) slotIndex * block;
+                    if (from >= totalSize) {
                         return null;
                     }
-                    // 回传平台时用它自己的 part_index（原值，不做 0/1 基换算）
+                    int len = (int) Math.min(block, totalSize - from);
+                    byte[] slice;
+                    try {
+                        slice = reader.read(slotIndex, from, len);
+                    } catch (IOException e) {
+                        throw new QqBotException("读取分片失败: slot=" + slotIndex, e);
+                    }
+                    if (slice.length == 0) {
+                        return null;
+                    }
                     int partIndex = part.index() == null ? slotIndex + 1 : part.index();
-                    byte[] slice = java.util.Arrays.copyOfRange(data, from, to);
                     putPresigned(part.presignedUrl(), slice);
                     finishPart(scope, openid, prepare.uploadId(), partIndex, slice.length, md5Hex(slice));
                     return null;
@@ -344,13 +372,76 @@ public final class MediaApi {
         } finally {
             pool.shutdownNow();
         }
+    }
 
+    private FileInfo mergeUpload(Scope scope, String openid, FileType fileType, String name, String uploadId) {
         Map<String, Object> mergeBody = new LinkedHashMap<>();
         mergeBody.put("file_type", fileType.code());
         mergeBody.put("srv_send_msg", false);
         mergeBody.put("file_name", name);
-        mergeBody.put("upload_id", prepare.uploadId());
+        mergeBody.put("upload_id", uploadId);
         return withRetry("分片合并", () -> api.post(filesPath(scope, openid), mergeBody, FileInfo.class));
+    }
+
+    private static byte[] readFully(java.nio.channels.FileChannel channel, long from, int len)
+            throws IOException {
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(len);
+        long pos = from;
+        while (buf.hasRemaining()) {
+            int n = channel.read(buf, pos);
+            if (n < 0) {
+                break;
+            }
+            if (n == 0) {
+                continue;
+            }
+            pos += n;
+        }
+        byte[] out = new byte[buf.position()];
+        buf.flip();
+        buf.get(out);
+        return out;
+    }
+
+    private static Digests digestFile(Path file) throws IOException {
+        MessageDigest md5 = digest("MD5");
+        MessageDigest sha1 = digest("SHA-1");
+        MessageDigest md5_10m = digest("MD5");
+        long total = 0;
+        long first = 0;
+        byte[] buf = new byte[8192];
+        try (InputStream in = Files.newInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md5.update(buf, 0, n);
+                sha1.update(buf, 0, n);
+                if (first < MD5_10M) {
+                    int take = (int) Math.min(n, MD5_10M - first);
+                    md5_10m.update(buf, 0, take);
+                    first += take;
+                }
+                total += n;
+            }
+        }
+        return new Digests(HexFormat.of().formatHex(md5.digest()),
+                HexFormat.of().formatHex(sha1.digest()),
+                HexFormat.of().formatHex(md5_10m.digest()), total);
+    }
+
+    private static MessageDigest digest(String algorithm) {
+        try {
+            return MessageDigest.getInstance(algorithm);
+        } catch (NoSuchAlgorithmException e) {
+            throw new QqBotException(algorithm + " 不可用", e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface PartReader {
+        byte[] read(int slot, long from, int len) throws IOException;
+    }
+
+    private record Digests(String md5, String sha1, String md5_10m, long size) {
     }
 
     private void finishPart(Scope scope, String openid, String uploadId, int index, long blockSize, String md5) {

@@ -34,4 +34,22 @@ class GatewaySupervisorTest {
         assertEquals(GatewaySupervisor.Action.STOP, GatewaySupervisor.decide(4013));
         assertEquals(GatewaySupervisor.Action.STOP, GatewaySupervisor.decide(4014));
     }
+
+    @Test
+    void identifyCloseDropsSessionForNextConnect() {
+        GatewayConnection.SessionState previous = new GatewayConnection.SessionState("S1", 5);
+        GatewayConnection.SessionState after = GatewaySupervisor.sessionAfterClose(
+                GatewaySupervisor.Action.IDENTIFY, previous, null);
+        assertTrue(after.sessionId() == null, "4006/4007 后必须丢弃 session，否则下一轮仍会 Resume");
+        assertEquals(-1, after.seq());
+    }
+
+    @Test
+    void resumeCloseKeepsPreviousSessionWhenConnectionHasNoSession() {
+        GatewayConnection.SessionState previous = new GatewayConnection.SessionState("S1", 5);
+        GatewayConnection.SessionState after = GatewaySupervisor.sessionAfterClose(
+                GatewaySupervisor.Action.RESUME, previous, null);
+        assertEquals("S1", after.sessionId(), "握手期断开不能把上一轮可用 session 清空");
+        assertEquals(5, after.seq());
+    }
 }

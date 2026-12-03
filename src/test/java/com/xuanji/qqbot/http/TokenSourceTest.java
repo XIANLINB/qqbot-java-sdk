@@ -6,7 +6,15 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,5 +71,54 @@ class TokenSourceTest {
         assertNotEquals("aaa", src.accessToken());
         assertEquals("bbb", src.accessToken());
         assertTrue(t.calls.get() >= 2);
+    }
+
+    @Test
+    void invalidateForcesRefresh() {
+        FakeTransport t = new FakeTransport("aaa", "bbb");
+        TokenSource src = new TokenSource(t, QqBotOptions.defaults(new Credentials("id", "secret")));
+        assertEquals("aaa", src.accessToken());
+        src.invalidate();
+        assertEquals("bbb", src.accessToken());
+        assertEquals(2, t.calls.get());
+    }
+
+    @Test
+    void failedRefreshIsSingleFlightForWaiters() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicBoolean fail = new AtomicBoolean(false);
+        Transport transport = request -> {
+            int n = calls.incrementAndGet();
+            if (fail.get()) {
+                throw new com.xuanji.qqbot.exception.TransportException("token endpoint down");
+            }
+            String body = "{\"access_token\":\"old-token\",\"expires_in\":\"7200\"}";
+            return new Transport.RawResponse(n <= 1 ? 200 : 500, Map.of(),
+                    body.getBytes(StandardCharsets.UTF_8));
+        };
+        QqBotOptions opts = new QqBotOptions(
+                new Credentials("id", "secret"), URI.create("https://api.bot.qq.com"),
+                java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(5),
+                java.time.Duration.ofSeconds(10000), null, new int[]{0, 1}, null, null);
+        TokenSource src = new TokenSource(transport, opts);
+        assertEquals("old-token", src.accessToken());
+        fail.set(true);
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                return src.accessToken();
+            }));
+        }
+        start.countDown();
+        for (Future<String> f : futures) {
+            assertEquals("old-token", f.get(5, TimeUnit.SECONDS), "旧 token 仍有效时应兜底复用");
+        }
+        pool.shutdownNow();
+        assertEquals(2, calls.get(), "刷新失败后等待线程不应各自重试 token 端点");
     }
 }

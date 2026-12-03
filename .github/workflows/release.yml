@@ -47,7 +47,7 @@ jobs:
           fi
 
       - name: Publish to Maven Central
-        run: ./mvnw -B -ntp clean deploy
+        run: ./mvnw -B -ntp -Prelease clean deploy
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}

@@ -45,8 +45,9 @@ class Ed25519Test {
     @Test
     void webhookValidationResponseShape() {
         WebhookCodec codec = WebhookCodec.of("naOC0ocQE3shWLAfffVLB1rhYPG7");
-        byte[] body = "{\"op\":13,\"d\":{\"plain_token\":\"Arq0D5A61EgUu4OxUvOp\",\"event_ts\":\"1725442341\"}}"
-                .getBytes(StandardCharsets.UTF_8);
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
+        byte[] body = ("{\"op\":13,\"d\":{\"plain_token\":\"Arq0D5A61EgUu4OxUvOp\",\"event_ts\":\""
+                + ts + "\"}}").getBytes(StandardCharsets.UTF_8);
         assertTrue(codec.isValidation(body));
         Map<String, String> resp = codec.validationResponse(body);
         assertEquals("Arq0D5A61EgUu4OxUvOp", resp.get("plain_token"));

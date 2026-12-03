@@ -61,7 +61,9 @@ final class BotHealthSnapshot {
             }
             details.put(e.tag(), one);
         }
-        String status = anyHealthy ? "UP" : anyClosed ? "DOWN" : "RECOVERING";
+        // 只要有一台进入 CLOSED（封禁/鉴权失效/停止重连），整体就不能报 UP：
+        // 否则多机器人场景下，一台正常会掩盖另一台已经永久离线。
+        String status = anyClosed ? "DOWN" : anyHealthy ? "UP" : "RECOVERING";
         return new BotHealthSnapshot(status, details);
     }
 

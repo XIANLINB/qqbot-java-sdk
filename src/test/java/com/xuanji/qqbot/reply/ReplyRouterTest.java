@@ -124,6 +124,18 @@ class ReplyRouterTest {
     }
 
     @Test
+    void channelMarkdownUsesMarkdownField() throws Exception {
+        var e = event(EventType.AT_MESSAGE_CREATE, """
+                {"id":"M8","channel_id":"C8","guild_id":"G8","content":"","author":{"id":"U8"}}
+                """);
+        bot.reply((com.xuanji.qqbot.event.Event) e, OutgoingMessage.markdown("# 标题"));
+        assertEquals("/channels/C8/messages", t.lastPath());
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"markdown\":\"# 标题\""),
+                "频道 Markdown 不能降级成 content");
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"msg_id\":\"M8\""));
+    }
+
+    @Test
     void forumEventsCannotReply() throws Exception {
         var e = (ForumEvent) event(EventType.FORUM_THREAD_CREATE, """
                 {"guild_id":"G7","channel_id":"C7","author_id":"U7","thread_info":{"thread_id":"T7"}}

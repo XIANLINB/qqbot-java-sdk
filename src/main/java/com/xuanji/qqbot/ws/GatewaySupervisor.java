@@ -63,6 +63,10 @@ public final class GatewaySupervisor implements AutoCloseable {
     private final AtomicReference<GatewayConnection> current = new AtomicReference<>();
     private final ScheduledExecutorService reconnectScheduler;
     private final ExecutorService reconnectWorker;
+    /** 网关 HttpClient：跨重连复用，避免每次 open 新建 selector 线程/连接池 */
+    private final java.net.http.HttpClient wsClient = java.net.http.HttpClient.newBuilder()
+            .version(java.net.http.HttpClient.Version.HTTP_1_1)
+            .build();
     private volatile ScheduledFuture<?> pendingReconnect;
 
     /**
@@ -229,8 +233,7 @@ public final class GatewaySupervisor implements AutoCloseable {
         log.info("[{}] 连接网关 url={} resume={}", botTagBase, url, canResume);
         GatewayConnection conn = GatewayConnection.open(
                 url, tokenSupplier.get(), intents, events, shard, canResume ? restore : null,
-                botTagBase,
-                this::onDead
+                botTagBase, wsClient, this::onDead
         );
         current.set(conn);
         return conn;
@@ -243,7 +246,12 @@ public final class GatewaySupervisor implements AutoCloseable {
         lastCloseReason = d.reason();
         lastCloseCode = d.closeCode();
         if (connectListener != null) {
-            connectListener.onDisconnected(d.reason(), d.closeCode());
+            try {
+                connectListener.onDisconnected(d.reason(), d.closeCode());
+            } catch (RuntimeException e) {
+                log.warn("[{}] ConnectListener.onDisconnected 异常，已忽略: {}",
+                        botTagBase, e.toString());
+            }
         }
         if (d.closeCode() == 4014 && !degraded.get()) {
             long sanitized = com.xuanji.qqbot.event.Intents.maskDefaultOpen(intents);
@@ -276,13 +284,31 @@ public final class GatewaySupervisor implements AutoCloseable {
         if (action == Action.IDENTIFY) {
             log.warn("[{}] close={} {}，丢弃会话，重连后重新 Identify",
                     botTagBase, d.closeCode(), describe(d.closeCode()));
-            session.set(new GatewayConnection.SessionState(null, -1));
         }
-        GatewayConnection c = current.get();
-        if (c != null) {
-            session.set(c.snapshot());
-        }
+        session.set(sessionAfterClose(action, session.get(), current.get()));
         scheduleReconnect();
+    }
+
+    /**
+     * 关闭后应保留的会话快照。
+     * <p>
+     * IDENTIFY 必须返回空会话；RESUME 只在死亡连接确实拿到过 session_id 时刷新，
+     * 否则保留上一轮的可用会话（握手期断开不能清空 session）。
+     */
+    static GatewayConnection.SessionState sessionAfterClose(Action action,
+                                                            GatewayConnection.SessionState previous,
+                                                            GatewayConnection conn) {
+        if (action == Action.IDENTIFY) {
+            // 关键：不能被 conn.snapshot() 覆盖回旧 session，否则会无限 Resume。
+            return new GatewayConnection.SessionState(null, -1);
+        }
+        if (action == Action.RESUME && conn != null) {
+            GatewayConnection.SessionState snap = conn.snapshot();
+            if (snap != null && snap.sessionId() != null) {
+                return snap;
+            }
+        }
+        return previous;
     }
 
     private void scheduleReconnect() {
@@ -294,7 +320,12 @@ public final class GatewaySupervisor implements AutoCloseable {
         }
         int n = attempt.incrementAndGet();
         if (connectListener != null) {
-            connectListener.onReconnecting(n);
+            try {
+                connectListener.onReconnecting(n);
+            } catch (RuntimeException e) {
+                log.warn("[{}] ConnectListener.onReconnecting 异常，已忽略: {}",
+                        botTagBase, e.toString());
+            }
         }
         long delayMs = backoffMs(n);
         SdkLog.of(log, LogDomain.WS, botTagBase)
@@ -428,5 +459,12 @@ public final class GatewaySupervisor implements AutoCloseable {
         }
         reconnectScheduler.shutdownNow();
         reconnectWorker.shutdownNow();
+        if (wsClient instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+                // JDK 17 上 HttpClient 不可关闭；21+ 尽力释放 selector
+            }
+        }
     }
 }

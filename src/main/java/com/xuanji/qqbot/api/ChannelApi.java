@@ -126,6 +126,20 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送子频道 Markdown 消息。
+     * <p>
+     * 频道消息没有 {@code msg_type}，改用 {@code markdown} 字段下发。
+     *
+     * @param channelId 子频道 ID
+     * @param markdown  Markdown 正文
+     * @param msgId     被动回复的原消息 ID，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendMarkdown(String channelId, String markdown, String msgId) {
+        return sendMessage(channelId, map("markdown", markdown, "msg_id", msgId));
+    }
+
+    /**
      * 发送子频道图片消息（{@code image} 字段传公网图片 URL，平台负责转存）。
      * <p>
      * 频道消息接口<b>没有</b> {@code msg_type} 字段，类型由用了哪个字段决定
@@ -643,6 +657,19 @@ public final class ChannelApi {
     public ChannelModels.ChannelMessage sendDmMessage(String dmGuildId, String content, String msgId) {
         return api.post("/dms/" + enc(dmGuildId) + "/messages",
                 map("content", content, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+    }
+
+    /**
+     * 发送频道私信 Markdown 消息。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param markdown  Markdown 正文
+     * @param msgId     被动回复的原消息 ID，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmMarkdown(String dmGuildId, String markdown, String msgId) {
+        return api.post("/dms/" + enc(dmGuildId) + "/messages",
+                map("markdown", markdown, "msg_id", msgId), ChannelModels.ChannelMessage.class);
     }
 
     // ==================== 论坛 ====================

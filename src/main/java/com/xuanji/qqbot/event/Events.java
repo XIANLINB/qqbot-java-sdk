@@ -34,8 +34,8 @@ public final class Events {
     private final List<EventInterceptor> interceptors = new CopyOnWriteArrayList<>();
     /** 日志与事件来源标识，如 websocket/1905134745/落落 */
     private volatile String botTag = "";
-    /** 是否打印原始报文（yml: xuanji.debug.raw-payload） */
-    private volatile boolean logRawPayload = true;
+    /** 是否打印原始报文（yml: xuanji.debug.raw-payload），默认关闭，避免消息正文/openid 落盘 */
+    private volatile boolean logRawPayload = false;
 
     /**
      * @param executor 事件回调线程池；null 表示调用线程同步执行
@@ -202,7 +202,7 @@ public final class Events {
                 return;
             }
             failed = false;
-            dispatchToListeners(event);
+            dispatchToListeners(event, ctx);
         } catch (RuntimeException e) {
             log.error("[{}][IN] 事件处理链异常 {}: {}", botTag, event.type(), e.toString(), e);
             for (EventInterceptor i : reversed()) {
@@ -264,18 +264,44 @@ public final class Events {
     }
 
     /** 依次执行 any / byType / byClass 监听，单个异常不影响其他。 */
-    private void dispatchToListeners(Event event) {
+    private void dispatchToListeners(Event event, EventContext ctx) {
         for (Consumer<? super Event> c : anyListeners) {
-            runSafely(c, event);
+            runSafely(c, event, ctx);
         }
         for (Consumer<? super Event> c : byType.getOrDefault(event.type(), List.of())) {
-            runSafely(c, event);
+            runSafely(c, event, ctx);
         }
         for (Map.Entry<Class<?>, List<Consumer<? super Event>>> e : byClass.entrySet()) {
             if (e.getKey().isInstance(event)) {
                 for (Consumer<? super Event> c : e.getValue()) {
-                    runSafely(c, event);
+                    runSafely(c, event, ctx);
                 }
+            }
+        }
+    }
+
+    /**
+     * 执行单个监听器；异常隔离后仍要通知拦截器 onError，否则业务失败对监控完全不可见。
+     */
+    private void runSafely(Consumer<? super Event> c, Event event, EventContext ctx) {
+        try {
+            c.accept(event);
+        } catch (Exception ex) {
+            SdkLog.of(log, LogDomain.IN, botTag)
+                    .field("事件", event.type())
+                    .field("异常", ex.getClass().getSimpleName())
+                    .exception(ex)
+                    .error("事件处理");
+            notifyOnError(ctx, ex);
+        }
+    }
+
+    private void notifyOnError(EventContext ctx, Throwable ex) {
+        for (EventInterceptor i : reversed()) {
+            try {
+                i.onError(ctx, ex);
+            } catch (RuntimeException ignored) {
+                // 监控/补偿拦截器自身异常不能影响其他监听器
             }
         }
     }
@@ -796,15 +822,5 @@ public final class Events {
         }
     }
 
-    private void runSafely(Consumer<? super Event> c, Event event) {
-        try {
-            c.accept(event);
-        } catch (Exception ex) {
-            SdkLog.of(log, LogDomain.IN, botTag)
-                    .field("事件", event.type())
-                    .field("异常", ex.getClass().getSimpleName())
-                    .exception(ex)
-                    .error("事件处理");
-        }
-    }
+
 }

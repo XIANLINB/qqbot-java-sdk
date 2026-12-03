@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class XuanjiAutoConfigurationTest {
@@ -24,8 +25,8 @@ class XuanjiAutoConfigurationTest {
         assertTrue(props.getLog().isSuccess());
         assertTrue(props.getLog().getSlowHandlerMs() > 0);
         assertTrue(props.getEvent().getQueueCapacity() > 0);
-        // 原始报文默认开启
-        assertTrue(props.getDebug().isRawPayload());
+        // 原始报文默认关闭（避免消息正文/openid 落盘）
+        assertFalse(props.getDebug().isRawPayload());
         assertTrue(props.getDebug().getRawMaxLength() > 0);
 
         props.getLog().setSuccess(false);
@@ -64,10 +65,35 @@ class XuanjiAutoConfigurationTest {
     }
 
     @Test
-    void unknownIntentNameFallsBackToAllSupported() {
-        long bits = XuanjiWebsocketAutoConfiguration.resolveIntents(java.util.List.of("NOT_AN_INTENT"));
-        assertEquals(com.xuanji.qqbot.event.Intents.allSupported(), bits);
+    void unknownIntentNameFailsFast() {
+        assertThrows(IllegalArgumentException.class,
+                () -> XuanjiWebsocketAutoConfiguration.resolveIntents(java.util.List.of("NOT_AN_INTENT")));
         assertEquals(com.xuanji.qqbot.event.Intents.INTERACTION,
                 XuanjiWebsocketAutoConfiguration.resolveIntents(java.util.List.of("interaction")));
+    }
+
+    @Test
+    void duplicateBotNamesAreRejected() {
+        XuanjiProperties.BotEntry a = new XuanjiProperties.BotEntry();
+        a.setName("same");
+        a.setAppId("100");
+        a.setAppSecret("s1");
+        XuanjiProperties.BotEntry b = new XuanjiProperties.BotEntry();
+        b.setName("same");
+        b.setAppId("200");
+        b.setAppSecret("s2");
+        assertThrows(IllegalStateException.class,
+                () -> XuanjiAutoConfiguration.validateBotEntries(java.util.List.of(a, b), "/hook"));
+    }
+
+    @Test
+    void illegalModeIsRejected() {
+        XuanjiProperties.BotEntry e = new XuanjiProperties.BotEntry();
+        e.setName("bot");
+        e.setAppId("100");
+        e.setAppSecret("s");
+        e.setMode("ws");
+        assertThrows(IllegalStateException.class,
+                () -> XuanjiAutoConfiguration.validateBotEntries(java.util.List.of(e), "/hook"));
     }
 }

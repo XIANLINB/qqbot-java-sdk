@@ -46,6 +46,8 @@ public final class ApiCall {
     private final Supplier<Boolean> rawPayloadSupplier;
     /** 重试策略（默认不重试 POST） */
     private volatile RetryPolicy retryPolicy = RetryPolicy.defaults();
+    /** 鉴权失败回调（用于让 TokenSource 失效缓存，下一次调用重新取票）；可为 null */
+    private final Runnable authFailureHook;
 
     /**
      * @param transport     HTTP 传输
@@ -60,7 +62,7 @@ public final class ApiCall {
     }
 
     public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier) {
-        this(transport, baseUri, tokenSupplier, null, null);
+        this(transport, baseUri, tokenSupplier, null, null, null);
     }
 
     /**
@@ -72,11 +74,26 @@ public final class ApiCall {
      */
     public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier,
                    Supplier<String> botTagSupplier, Supplier<Boolean> rawPayloadSupplier) {
+        this(transport, baseUri, tokenSupplier, botTagSupplier, rawPayloadSupplier, null);
+    }
+
+    /**
+     * @param transport          HTTP 传输
+     * @param baseUri            OpenAPI 基址
+     * @param tokenSupplier      返回裸 access_token
+     * @param botTagSupplier     机器人标识；可 null
+     * @param rawPayloadSupplier 是否打印响应原始报文；可 null
+     * @param authFailureHook    鉴权失败时回调（通常为 {@code tokenSource::invalidate}）；可 null
+     */
+    public ApiCall(Transport transport, URI baseUri, Supplier<String> tokenSupplier,
+                   Supplier<String> botTagSupplier, Supplier<Boolean> rawPayloadSupplier,
+                   Runnable authFailureHook) {
         this.transport = transport;
         this.baseUri = baseUri;
         this.tokenSupplier = tokenSupplier;
         this.botTagSupplier = botTagSupplier;
         this.rawPayloadSupplier = rawPayloadSupplier;
+        this.authFailureHook = authFailureHook;
     }
 
     /**
@@ -165,6 +182,9 @@ public final class ApiCall {
                 entry.success(action);
                 return result;
             } catch (ApiException e) {
+                if (e instanceof AuthException) {
+                    onAuthFailure();
+                }
                 entry.http(e.httpStatus()).cost(elapsedMs(start))
                         .field("trace_id", e.traceId())
                         .errCode(e.errCode() == 0 ? null : e.errCode(), e.detail(), e.hint());
@@ -297,6 +317,17 @@ public final class ApiCall {
 
     private String botTag() {
         return botTagSupplier == null ? "" : String.valueOf(botTagSupplier.get());
+    }
+
+    private void onAuthFailure() {
+        if (authFailureHook == null) {
+            return;
+        }
+        try {
+            authFailureHook.run();
+        } catch (RuntimeException e) {
+            log.debug("[OUT] 鉴权失败回调异常，已忽略: {}", e.toString());
+        }
     }
 
     private boolean rawPayload() {

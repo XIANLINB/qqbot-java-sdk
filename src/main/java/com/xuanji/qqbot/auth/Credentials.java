@@ -21,4 +21,14 @@ public record Credentials(
             throw new IllegalArgumentException("appId / appSecret 不能为空字符串");
         }
     }
+
+    /**
+     * 避免日志/诊断把 AppSecret 原样打印出来。
+     *
+     * @return 脱敏描述
+     */
+    @Override
+    public String toString() {
+        return "Credentials[appId=" + appId + ", appSecret=****]";
+    }
 }

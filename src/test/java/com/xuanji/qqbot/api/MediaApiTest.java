@@ -123,6 +123,21 @@ class MediaApiTest {
     }
 
     @Test
+    void chunkedPathStreamsFileWithoutWholeFileRead() throws Exception {
+        FakeTransport t = new FakeTransport();
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile("Bot", ".bin");
+        java.nio.file.Files.write(tmp, "1234567".getBytes(StandardCharsets.UTF_8));
+        try {
+            api(t).uploadChunked(Scope.GROUP, "G1", FileType.FILE, tmp, "a.bin");
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
+        assertEquals(2, t.puts().size());
+        assertEquals("12345", new String(t.puts().get(0).body(), StandardCharsets.UTF_8));
+        assertEquals("67", new String(t.puts().get(1).body(), StandardCharsets.UTF_8));
+    }
+
+    @Test
     void md5Helpers() {
         assertEquals("d41d8cd98f00b204e9800998ecf8427e", MediaApi.md5Hex(new byte[0]));
         assertEquals("da39a3ee5e6b4b0d3255bfef95601890afd80709", MediaApi.sha1Hex(new byte[0]));

@@ -58,6 +58,8 @@ public class Bot implements AutoCloseable {
 
     private final QqBotOptions options;
     private final Transport transport;
+    /** 富媒体专用通道：与主通道共享 HttpClient，仅请求超时不同 */
+    private final Transport mediaTransport;
     private final boolean ownsTransport;
     private final TokenSource tokenSource;
     private final ApiCall apiCall;
@@ -93,22 +95,32 @@ public class Bot implements AutoCloseable {
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor) {
         this.options = options;
-        this.transport = transport;
         this.ownsTransport = ownsTransport;
         this.ownedExecutor = ownedExecutor;
-        this.tokenSource = new TokenSource(transport, options);
+        MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
+        if (ownsTransport) {
+            // 主通道与媒体通道共享同一个 HttpClient（连接池/selector 线程），
+            // 只给媒体通道换请求超时，避免每个 Bot 创建两个 client 且媒体通道从不关闭。
+            java.net.http.HttpClient shared = java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(options.connectTimeout())
+                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                    .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                    .build();
+            this.transport = new Transport.JdkTransport(shared, options.requestTimeout(), true);
+            this.mediaTransport = new Transport.JdkTransport(shared, mediaSpec.requestTimeout(), false);
+        } else {
+            // 调用方注入自定义 transport（如测试替身）时，媒体通道复用它，保证可测性。
+            this.transport = transport;
+            this.mediaTransport = transport;
+        }
+        this.tokenSource = new TokenSource(this.transport, options);
         this.subscriptions = new com.xuanji.qqbot.event.Subscriptions();
         this.events = new Events(options.eventExecutor(), subscriptions);
-        this.apiCall = new ApiCall(transport, options.baseUri(), tokenSource::accessToken,
-                events::botTag, events::logRawPayload);
+        this.apiCall = new ApiCall(this.transport, options.baseUri(), tokenSource::accessToken,
+                events::botTag, events::logRawPayload, tokenSource::invalidate);
         // 富媒体上传走独立 transport：超时可单独配置（默认 60s/60s）。
-        // 若调用方注入了自定义 transport（如测试替身），媒体通道复用它，保证可测性与一致性。
-        MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
-        Transport mediaTransport = ownsTransport
-                ? new Transport.JdkTransport(mediaSpec.connectTimeout(), mediaSpec.requestTimeout())
-                : transport;
-        ApiCall mediaCall = new ApiCall(mediaTransport, options.baseUri(), tokenSource::accessToken,
-                events::botTag, events::logRawPayload);
+        ApiCall mediaCall = new ApiCall(this.mediaTransport, options.baseUri(), tokenSource::accessToken,
+                events::botTag, events::logRawPayload, tokenSource::invalidate);
         this.messageApi = new MessageApi(apiCall);
         this.channelApi = new com.xuanji.qqbot.api.ChannelApi(apiCall);
         this.mediaApi = new MediaApi(mediaCall, mediaSpec, events::botTag);
@@ -1207,6 +1219,7 @@ public class Bot implements AutoCloseable {
      * @return 网关守护
      */
     public GatewaySupervisor connectGateway(long intents, boolean failFast, int[] shard) {
+        subscriptions.setIntents(intents);
         return runtime.connect(intents, failFast, shard);
     }
 
@@ -1356,6 +1369,13 @@ public class Bot implements AutoCloseable {
             } catch (Exception ignored) {
                 // 忽略
             }
+            if (mediaTransport != transport) {
+                try {
+                    mediaTransport.close();
+                } catch (Exception ignored) {
+                    // 忽略
+                }
+            }
         }
         if (ownedExecutor instanceof AutoCloseable ac) {
             try {
@@ -1487,19 +1507,14 @@ public class Bot implements AutoCloseable {
                     opts.connectTimeout(),
                     opts.requestTimeout(),
                     opts.tokenRefreshMargin(),
-                    eventExecutor,
+                    eventExecutor != null ? eventExecutor : opts.eventExecutor(),
                     opts.shard(),
                     this.media != null ? this.media : opts.media(),
                     this.connectListener != null ? this.connectListener : opts.connectListener()
             );
         }
-            Transport t = transport;
-            boolean own = false;
-            if (t == null) {
-                t = new Transport.JdkTransport(opts.connectTimeout(), opts.requestTimeout());
-                own = true;
-            }
-            Bot created = new Bot(opts, t, own, null);
+            boolean own = transport == null;
+            Bot created = new Bot(opts, transport, own, null);
             created.asyncPoolSize = this.asyncPoolSize;
             return created;
         }
