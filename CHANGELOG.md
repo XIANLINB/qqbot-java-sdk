@@ -88,10 +88,10 @@
 
 ### 测试与文档
 
-- 测试增至 **223 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+- 测试增至 **225 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
   TokenSource 刷新失败单飞、去重跨类型、频道 Markdown、Builder executor、MsgSeq 有界、
   非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
-  readiness 状态映射等用例。
+  readiness 状态映射、Bot 级日志配置等用例。
 - README 修正：版本号、49 类事件、`subscribe-all` 推荐集合、raw payload 默认关闭、
   `allow-validation` 与 retry/observability 配置。
 

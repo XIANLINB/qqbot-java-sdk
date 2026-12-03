@@ -136,4 +136,16 @@ class SdkLogTest {
         assertTrue(records.get(0).fields().isEmpty());
         assertNull(records.get(0).errCode());
     }
+
+    @Test
+    void perBotConfigOverridesGlobalDefaults() {
+        List<LogRecord> own = new ArrayList<>();
+        LogConfig config = new LogConfig(true, 0, 5, own::add);
+        SdkLog.setSuccessEnabled(false);
+        SdkLog.of(log, LogDomain.OUT, "ws/appid", config).success("发送");
+        assertEquals(1, own.size(), "Bot 级 sink 应收到日志");
+        assertEquals(Level.INFO, own.get(0).level(), "Bot 级成功开关应覆盖全局");
+        assertTrue(SdkLog.rawJson("1234567890", 5).startsWith("12345"));
+        assertTrue(SdkLog.rawJson("1234567890", 5).contains("已截断"));
+    }
 }

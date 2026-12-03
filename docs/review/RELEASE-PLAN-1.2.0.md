@@ -33,7 +33,7 @@
 
 ## 三、发版前检查
 
-- [x] `./mvnw verify` 全绿（当前 223 用例；GPG 仅在 `-Prelease` 生效）
+- [x] `./mvnw verify` 全绿（当前 225 用例；GPG 仅在 `-Prelease` 生效）
 - [ ] README 的版本号与 pom 一致
 - [ ] 打 tag 前确认 `LICENSE` / `NOTICE` 已在仓库根目录（GitHub 会显示 MIT）
 - [ ] Release workflow secrets 已配置（GPG / Central）

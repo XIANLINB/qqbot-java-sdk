@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 自动配置的启动边界：非 Servlet 应用不能因为 webhook 自动配置而崩溃；
@@ -67,6 +68,19 @@ class XuanjiContextTest {
         @Bean
         ExecutorService businessPoolB() {
             return Executors.newFixedThreadPool(1);
+        }
+    }
+
+    @Test
+    void readinessIndicatorIsRegisteredWithActuator() {
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
+            ctx.getEnvironment().getPropertySources().addFirst(
+                    new MapPropertySource("test", Map.of("xuanji.webhook.enable", "false")));
+            ctx.register(XuanjiAutoConfiguration.class, QqbotObservabilityAutoConfiguration.class);
+            ctx.refresh();
+            assertTrue(ctx.containsBean("qqbotReadinessHealthIndicator")
+                            || ctx.containsBean("qqbotReadinessHealthContributor"),
+                    "有 Actuator 时应注册 qqbotReadiness");
         }
     }
 }
