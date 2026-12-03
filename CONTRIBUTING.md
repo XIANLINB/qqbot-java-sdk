@@ -19,6 +19,12 @@ cd qqbot-java-sdk
 
 JDK 17+，Maven 3.8+。
 
+## 交流
+
+- QQ 群：1019955788
+- 邮箱：3078267160@qq.com
+- 安全问题请走 [SECURITY.md](SECURITY.md)，不要公开 Issue。
+
 ## 分支与提交
 
 - 从 `master` 切分支：`feat/xxx`、`fix/xxx`、`docs/xxx`

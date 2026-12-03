@@ -34,6 +34,14 @@ transitively through Maven.
     Eclipse Foundation — EPL-2.0 / GPL-2.0 with Classpath Exception
     https://jakarta.ee/specifications/servlet/
 
+  * Jedis (optional, only when using com.xuanji.qqbot.redis cross-instance stores)
+    Redis Labs / Jedis contributors — MIT License
+    https://github.com/redis/jedis
+
+  * JUnit 5 / ArchUnit (test scope only, not published as runtime dependency)
+    JUnit Team / TNG Technology Consulting — EPL-2.0 / Apache License 2.0
+    https://junit.org/ · https://www.archunit.org/
+
 Trademarks
 ----------
 "QQ" and "QQ 机器人" are trademarks of Tencent. This project is an independent,

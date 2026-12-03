@@ -39,6 +39,8 @@
 
 本准则适用于所有项目空间（Issue、PR、Discussions、聊天群）以及代表项目时的公开场合。
 
-##  attribution
+## 归属
 
 本准则参考 Contributor Covenant 2.1。
+
+维护者联系方式：`3078267160@qq.com`；QQ 群：`1019955788`。

@@ -4,7 +4,7 @@
 
 请**不要**在公开 Issue 中披露安全问题。
 
-发送邮件到：`（维护者请在此填写真实邮箱）`，或优先使用 GitHub 的
+发送邮件到：`3078267160@qq.com`，或优先使用 GitHub 的
 [私密漏洞报告](https://github.com/XIANLINB/qqbot-java-sdk/security/advisories/new)。
 
 请包含：

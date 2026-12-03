@@ -57,6 +57,28 @@ GitHub → Settings → Branches → Add branch protection rule：
 
 个人项目早期可以允许自己直推，但**一旦有外部 PR，就必须走 PR**，否则贡献者会觉得规则只约束他们。
 
+### 5. 个人仓库阶段推荐勾选
+
+| 选项 | 建议 | 原因 |
+|---|---|---|
+| Require a pull request before merging | ✅ 勾 | 从第一天养成 PR 习惯 |
+| Require approvals | 暂时 0，招到第二位维护者后改 1 | 只有你一个人时 1 个 approval 只能靠 admin bypass |
+| Dismiss stale approvals | ✅ 勾 | 新提交后旧 approval 失效 |
+| Require review from Code Owners | 暂不勾 | 只有你一个 owner 时无意义 |
+| Require status checks | ✅ 勾 | 选 `Build (JDK 17/21/25)` + `Compat (Spring Boot 3.5.0/4.0.10)` |
+| Require branches up to date | ✅ 勾 | 防止过时分支合并 |
+| Require conversation resolution | ✅ 勾 | 社区 PR 的讨论要收口 |
+| Require signed commits | 不勾 | 对贡献者摩擦太大 |
+| Require linear history | ✅ 勾 | 配合 Squash merge，历史干净 |
+| Require deployments | 不勾 | 还没有部署环境 |
+| Lock branch | 不勾 | 会阻止正常合并 |
+| Do not allow bypassing | 暂时不勾 | 保留 admin 应急；有第二位维护者后再勾 |
+| Allow force pushes | 不勾 | 保护历史 |
+| Allow deletions | 不勾 | 保护分支 |
+
+> 状态检查第一次可能显示 “No checks added”：先 push 一次 `master`，等 CI 跑完，再回来编辑规则，就能从列表里勾选。
+> 如果没有 `master` 的 CI 记录，先手动跑一次 `workflow_dispatch`，或随便开一个 PR 触发。
+
 ### 4. Issue 模板
 
 `.github/ISSUE_TEMPLATE/bug_report.yml` 示例：
@@ -308,7 +330,7 @@ tag 推送后：
 # 安全策略
 
 请勿在公开 Issue 中披露安全问题。
-发送邮件到：你的邮箱
+发送邮件到：3078267160@qq.com
 24 小时内确认，7 天内给出修复计划。
 ```
 

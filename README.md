@@ -2,6 +2,11 @@
 
 # qqbot-java-sdk
 
+[![CI](https://github.com/XIANLINB/qqbot-java-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/XIANLINB/qqbot-java-sdk/actions/workflows/ci.yml)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.xianlinb/qqbot-java-sdk)](https://central.sonatype.com/artifact/io.github.xianlinb/qqbot-java-sdk)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Java](https://img.shields.io/badge/Java-17%2B-orange.svg)](https://adoptium.net/)
+
 **让 Java 开发者在 10 分钟内接上 QQ 官方机器人** — 轻量、中文排错、断线自愈
 
 `Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT`
@@ -571,6 +576,16 @@ management:
 
 主健康检查 `qqbot` 适合给人看（含每台机器人的 close code、重连倒计时）；
 `qqbotReadiness` 适合 K8s readiness，避免网络抖动时被 liveness 误杀重启。
+
+## 参与贡献
+
+- 使用问题：QQ 群 [1019955788](https://qm.qq.com/q/1019955788) 或 GitHub Discussions
+- Bug / 功能建议：按 [Issue 模板](.github/ISSUE_TEMPLATE/) 提交
+- PR：先读 [CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全漏洞：走私密报告，见 [SECURITY.md](SECURITY.md)
+- 行为准则：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- 邮箱：`3078267160@qq.com`
+- 赞助与多人维护路线：[GitHub 协作与赞助](docs/guide/12-GitHub协作与赞助.md)
 
 ## License
 
