@@ -74,7 +74,7 @@ public class Bot implements AutoCloseable {
     private final GatewayApi gatewayApi;
     private final UserApi userApi;
     private final MediaLibraryApi mediaLibraryApi;
-    private final ProactiveThrottle proactiveThrottle = new ProactiveThrottle();
+    private final ProactiveThrottle proactiveThrottle;
     private final Events events;
     /** 运行时事件订阅开关（本地过滤 + intents 记录） */
     private final com.xuanji.qqbot.event.Subscriptions subscriptions;
@@ -87,7 +87,7 @@ public class Bot implements AutoCloseable {
     /** 异步池大小（由 Builder 注入） */
     private int asyncPoolSize = 8;
     private final Executor ownedExecutor;
-    private final MsgSeqAllocator seqAllocator = new MsgSeqAllocator();
+    private final MsgSeqAllocator seqAllocator;
     /** 被动回复路由（按事件所属域分流） */
     private final com.xuanji.qqbot.reply.ReplyRouter replyRouter;
     /** 连接内核：网关接入 / 状态 / 关闭 */
@@ -101,17 +101,29 @@ public class Bot implements AutoCloseable {
     private final com.xuanji.qqbot.facade.ConnectionActions connectionActions;
     /** Bot 级日志配置（成功开关/慢阈值/raw 截断/sink） */
     private final com.xuanji.qqbot.log.LogConfig logConfig;
+    /** 跨实例存储集合 */
+    private final ClusterStores clusterStores;
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor) {
-        this(options, transport, ownsTransport, ownedExecutor, null);
+        this(options, transport, ownsTransport, ownedExecutor, null, null);
     }
 
     protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor,
                   com.xuanji.qqbot.log.LogConfig logConfig) {
+        this(options, transport, ownsTransport, ownedExecutor, logConfig, null);
+    }
+
+    protected Bot(QqBotOptions options, Transport transport, boolean ownsTransport, Executor ownedExecutor,
+                  com.xuanji.qqbot.log.LogConfig logConfig, ClusterStores clusterStores) {
         this.options = options;
         this.ownsTransport = ownsTransport;
         this.ownedExecutor = ownedExecutor;
         this.logConfig = logConfig;
+        this.clusterStores = clusterStores == null ? ClusterStores.none() : clusterStores;
+        this.seqAllocator = new MsgSeqAllocator(this.clusterStores.msgSeqStore());
+        this.proactiveThrottle = new ProactiveThrottle(
+                com.xuanji.qqbot.throttle.ProactiveLimits.relationOnly(),
+                java.time.Clock.systemDefaultZone(), this.clusterStores.quotaStore());
         MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
         if (ownsTransport) {
             // 主通道与媒体通道共享同一个 HttpClient（连接池/selector 线程），
@@ -128,9 +140,12 @@ public class Bot implements AutoCloseable {
             this.transport = transport;
             this.mediaTransport = transport;
         }
-        this.tokenSource = new TokenSource(this.transport, options, this.logConfig);
+        this.tokenSource = new TokenSource(this.transport, options, this.logConfig,
+                this.clusterStores.tokenStore());
         this.subscriptions = new com.xuanji.qqbot.event.Subscriptions();
         this.events = new Events(options.eventExecutor(), subscriptions, this.logConfig);
+        this.events.setDeduplicator(new com.xuanji.qqbot.event.EventDeduplicator(
+                this.clusterStores.dedupStore()));
         this.apiCall = new ApiCall(this.transport, options.baseUri(), tokenSource::accessToken,
                 events::botTag, events::logRawPayload, tokenSource::invalidate, this.logConfig);
         // 富媒体上传走独立 transport：超时可单独配置（默认 60s/60s）。
@@ -151,14 +166,14 @@ public class Bot implements AutoCloseable {
         this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events,
                 this.logConfig);
         this.messaging = new com.xuanji.qqbot.facade.Messaging(
-                this, replyRouter, messageApi, seqAllocator);
+                replyRouter, messageApi, seqAllocator, events, this.logConfig);
         this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(
-                this, mediaApi, messageApi, mediaLibraryApi);
-        this.groupActions = new com.xuanji.qqbot.facade.GroupActions(this);
-        this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(this);
-        this.menuActions = new com.xuanji.qqbot.facade.MenuActions(this);
+                mediaApi, messageApi, mediaLibraryApi, replyRouter);
+        this.groupActions = new com.xuanji.qqbot.facade.GroupActions(groupAdminApi);
+        this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(channelApi, replyRouter);
+        this.menuActions = new com.xuanji.qqbot.facade.MenuActions(menuPanelApi);
         this.connectionActions = new com.xuanji.qqbot.facade.ConnectionActions(
-                this, runtime, subscriptions);
+                runtime, subscriptions, this::close);
     }
 
     /**
@@ -252,6 +267,7 @@ public class Bot implements AutoCloseable {
      * @param content 回复文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult reply(Event event, String content) {
         return messaging.reply(event, content);
     }
@@ -263,6 +279,7 @@ public class Bot implements AutoCloseable {
      * @param body  消息体
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult reply(Event event, PostMessage body) {
         return messaging.reply(event, body);
     }
@@ -274,6 +291,7 @@ public class Bot implements AutoCloseable {
      * @param msg   统一消息体
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult reply(Event event, com.xuanji.qqbot.model.message.OutgoingMessage msg) {
         return messaging.reply(event, msg);
     }
@@ -285,6 +303,7 @@ public class Bot implements AutoCloseable {
      * @param fileInfo 上传返回的 file_info
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyMedia(Event event, String fileInfo) {
         return messaging.replyMedia(event, fileInfo);
     }
@@ -296,6 +315,7 @@ public class Bot implements AutoCloseable {
      * @param markdown Markdown 全文
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyMarkdown(Event event, String markdown) {
         return messaging.replyMarkdown(event, markdown);
     }
@@ -308,6 +328,7 @@ public class Bot implements AutoCloseable {
      * @param keyboard 键盘
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyMarkdown(Event event, String markdown, com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
         return messaging.replyMarkdown(event, markdown, keyboard);
     }
@@ -319,6 +340,7 @@ public class Bot implements AutoCloseable {
      * @param ark ArkMsg
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyArk(Event event, com.xuanji.qqbot.model.message.ArkMsg ark) {
         return messaging.replyArk(event, ark);
     }
@@ -330,6 +352,7 @@ public class Bot implements AutoCloseable {
      * @param card ImageTextCard
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyCard(Event event, com.xuanji.qqbot.model.message.ImageTextCard card) {
         return messaging.replyCard(event, card);
     }
@@ -344,6 +367,7 @@ public class Bot implements AutoCloseable {
      * @param embed Embed 内容
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyEmbed(Event event, com.xuanji.qqbot.model.channel.Embed embed) {
         return messaging.replyEmbed(event, embed);
     }
@@ -355,9 +379,9 @@ public class Bot implements AutoCloseable {
      * @param embed     Embed 内容
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult sendChannelEmbed(String channelId, com.xuanji.qqbot.model.channel.Embed embed) {
-        var sent = channelApi.sendEmbed(channelId, embed, null);
-        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+        return channelActions.sendEmbed(channelId, embed);
     }
 
     // ---- 主动消息（无 msg_id / event_id，内容类型与被动一致）----
@@ -369,6 +393,7 @@ public class Bot implements AutoCloseable {
      * @param content 文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroup(String groupOpenid, String content) {
         return messaging.proactiveGroup(groupOpenid, content);
     }
@@ -380,6 +405,7 @@ public class Bot implements AutoCloseable {
      * @param markdown Markdown
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroupMarkdown(String groupOpenid, String markdown) {
         return messaging.proactiveGroupMarkdown(groupOpenid, markdown);
     }
@@ -392,6 +418,7 @@ public class Bot implements AutoCloseable {
      * @param keyboard 键盘
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroupMarkdown(String groupOpenid, String markdown,
                                                      com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
         return messaging.proactiveGroupMarkdown(groupOpenid, markdown, keyboard);
@@ -404,6 +431,7 @@ public class Bot implements AutoCloseable {
      * @param ark ArkMsg
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroupArk(String groupOpenid, com.xuanji.qqbot.model.message.ArkMsg ark) {
         return messaging.proactiveGroupArk(groupOpenid, ark);
     }
@@ -415,6 +443,7 @@ public class Bot implements AutoCloseable {
      * @param card ImageTextCard
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroupCard(String groupOpenid, com.xuanji.qqbot.model.message.ImageTextCard card) {
         return messaging.proactiveGroupCard(groupOpenid, card);
     }
@@ -426,6 +455,7 @@ public class Bot implements AutoCloseable {
      * @param fileInfo file_info
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgGroupMedia(String groupOpenid, String fileInfo) {
         return messaging.proactiveGroupMedia(groupOpenid, fileInfo);
     }
@@ -437,6 +467,7 @@ public class Bot implements AutoCloseable {
      * @param content 文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2c(String userOpenid, String content) {
         return messaging.proactiveC2c(userOpenid, content);
     }
@@ -448,6 +479,7 @@ public class Bot implements AutoCloseable {
      * @param markdown Markdown
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2cMarkdown(String userOpenid, String markdown) {
         return messaging.proactiveC2cMarkdown(userOpenid, markdown);
     }
@@ -460,6 +492,7 @@ public class Bot implements AutoCloseable {
      * @param keyboard 键盘
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2cMarkdown(String userOpenid, String markdown,
                                                    com.xuanji.qqbot.model.keyboard.Keyboard keyboard) {
         return messaging.proactiveC2cMarkdown(userOpenid, markdown, keyboard);
@@ -472,6 +505,7 @@ public class Bot implements AutoCloseable {
      * @param ark ArkMsg
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2cArk(String userOpenid, com.xuanji.qqbot.model.message.ArkMsg ark) {
         return messaging.proactiveC2cArk(userOpenid, ark);
     }
@@ -483,6 +517,7 @@ public class Bot implements AutoCloseable {
      * @param card ImageTextCard
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2cCard(String userOpenid, com.xuanji.qqbot.model.message.ImageTextCard card) {
         return messaging.proactiveC2cCard(userOpenid, card);
     }
@@ -494,6 +529,7 @@ public class Bot implements AutoCloseable {
      * @param fileInfo file_info
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsgC2cMedia(String userOpenid, String fileInfo) {
         return messaging.proactiveC2cMedia(userOpenid, fileInfo);
     }
@@ -506,6 +542,7 @@ public class Bot implements AutoCloseable {
      * @param body 消息体（不带被动字段）
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult proactiveMsg(Scope scope, String openid, PostMessage body) {
         return messaging.proactive(scope, openid, body);
     }
@@ -517,6 +554,7 @@ public class Bot implements AutoCloseable {
      * @param content 文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult wakeupMsgC2c(String userOpenid, String content) {
         return messaging.wakeupC2c(userOpenid, content);
     }
@@ -528,6 +566,7 @@ public class Bot implements AutoCloseable {
      * @param markdown Markdown
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult wakeupMsgC2cMarkdown(String userOpenid, String markdown) {
         return messaging.wakeupC2cMarkdown(userOpenid, markdown);
     }
@@ -539,6 +578,7 @@ public class Bot implements AutoCloseable {
      * @param seconds 1-60
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult typingC2c(String userOpenid, int seconds) {
         return messaging.typingC2c(userOpenid, seconds);
     }
@@ -666,6 +706,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq      序号；不填业务可传 1；同 id 再回需 2、3…
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroup(String groupOpenid, String msgId, String content, int msgSeq) {
         return messaging.passiveGroup(groupOpenid, msgId, content, msgSeq);
     }
@@ -679,6 +720,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupMarkdown(String groupOpenid, String msgId, String markdown, int msgSeq) {
         return messaging.passiveGroupMarkdown(groupOpenid, msgId, markdown, msgSeq);
     }
@@ -693,6 +735,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupMarkdown(String groupOpenid, String msgId, String markdown,
                                                    com.xuanji.qqbot.model.keyboard.Keyboard keyboard, int msgSeq) {
         return messaging.passiveGroupMarkdown(groupOpenid, msgId, markdown, keyboard, msgSeq);
@@ -707,6 +750,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupArk(String groupOpenid, String msgId,
                                               com.xuanji.qqbot.model.message.ArkMsg ark, int msgSeq) {
         return messaging.passiveGroupArk(groupOpenid, msgId, ark, msgSeq);
@@ -721,6 +765,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupCard(String groupOpenid, String msgId,
                                                com.xuanji.qqbot.model.message.ImageTextCard card, int msgSeq) {
         return messaging.passiveGroupCard(groupOpenid, msgId, card, msgSeq);
@@ -735,6 +780,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2c(String userOpenid, String msgId, String content, int msgSeq) {
         return messaging.passiveC2c(userOpenid, msgId, content, msgSeq);
     }
@@ -748,6 +794,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2cMarkdown(String userOpenid, String msgId, String markdown, int msgSeq) {
         return messaging.passiveC2cMarkdown(userOpenid, msgId, markdown, msgSeq);
     }
@@ -762,6 +809,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2cMarkdown(String userOpenid, String msgId, String markdown,
                                                  com.xuanji.qqbot.model.keyboard.Keyboard keyboard, int msgSeq) {
         return messaging.passiveC2cMarkdown(userOpenid, msgId, markdown, keyboard, msgSeq);
@@ -776,6 +824,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2cArk(String userOpenid, String msgId,
                                             com.xuanji.qqbot.model.message.ArkMsg ark, int msgSeq) {
         return messaging.passiveC2cArk(userOpenid, msgId, ark, msgSeq);
@@ -790,6 +839,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq 序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2cCard(String userOpenid, String msgId,
                                              com.xuanji.qqbot.model.message.ImageTextCard card, int msgSeq) {
         return messaging.passiveC2cCard(userOpenid, msgId, card, msgSeq);
@@ -802,6 +852,7 @@ public class Bot implements AutoCloseable {
      * @param body 消息体
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroup(String groupOpenid, PostMessage body) {
         return messaging.passiveGroup(groupOpenid, body);
     }
@@ -813,6 +864,7 @@ public class Bot implements AutoCloseable {
      * @param body 消息体
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2c(String userOpenid, PostMessage body) {
         return messaging.passiveC2c(userOpenid, body);
     }
@@ -832,6 +884,7 @@ public class Bot implements AutoCloseable {
      * @param content    文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, String content) {
         return replyC2cToGroupSender(userOpenid, groupMsgId, PostMessage.text(content));
     }
@@ -844,6 +897,7 @@ public class Bot implements AutoCloseable {
      * @param body       消息体（自动补 msg_id + msg_seq）
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, PostMessage body) {
         if (userOpenid == null || userOpenid.isBlank()) {
             throw new IllegalArgumentException("userOpenid 不能为空");
@@ -867,6 +921,7 @@ public class Bot implements AutoCloseable {
      * @param content     文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupByEvent(String groupOpenid, String eventId, String content) {
         return messaging.passiveGroupByEvent(groupOpenid, eventId, content);
     }
@@ -879,6 +934,7 @@ public class Bot implements AutoCloseable {
      * @param content    文本
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgC2cByEvent(String userOpenid, String eventId, String content) {
         return messaging.passiveC2cByEvent(userOpenid, eventId, content);
     }
@@ -893,6 +949,7 @@ public class Bot implements AutoCloseable {
      * @param msgSeq      msg_id 模式下的序号
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupAuto(String groupOpenid, String msgId, String eventId,
                                                String content, int msgSeq) {
         return messaging.passiveGroupAuto(groupOpenid, msgId, eventId, content, msgSeq);
@@ -914,6 +971,7 @@ public class Bot implements AutoCloseable {
      * @param referenceIdx 引用索引 REFIDX…（写入 message_reference）
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupWithReference(String groupOpenid, String replyMsgId, int msgSeq,
                                                         String content, String referenceIdx) {
         return messaging.passiveGroupWithReference(groupOpenid, replyMsgId, msgSeq, content, referenceIdx);
@@ -928,6 +986,7 @@ public class Bot implements AutoCloseable {
      * @param fileInfo    上传返回的 file_info
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult passiveMsgGroupMedia(String groupOpenid, String msgId, int msgSeq, String fileInfo) {
         return messaging.passiveGroupMedia(groupOpenid, msgId, msgSeq, fileInfo);
     }
@@ -941,6 +1000,7 @@ public class Bot implements AutoCloseable {
      * @param target  回复目标（msgId / eventId）
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult send(Scope scope, String openid, PostMessage body, ReplyTarget target) {
         return messaging.send(scope, openid, body, target);
     }
@@ -954,20 +1014,9 @@ public class Bot implements AutoCloseable {
      * @param groupOpenid 群 OpenID
      * @param messageId   消息 id
      */
+    @Deprecated(forRemoval = true)
     public void recallGroupMsg(String groupOpenid, String messageId) {
-        try {
-            messageApi.recallGroup(groupOpenid, messageId);
-            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
-                    .field("群", groupOpenid)
-                    .field("msg_id", messageId)
-                    .success("撤回群消息");
-        } catch (ApiException e) {
-            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
-                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
-                return;
-            }
-            throw e;
-        }
+        messaging.recallGroup(groupOpenid, messageId);
     }
 
     /**
@@ -976,20 +1025,9 @@ public class Bot implements AutoCloseable {
      * @param userOpenid 用户 OpenID
      * @param messageId  消息 id
      */
+    @Deprecated(forRemoval = true)
     public void recallC2cMsg(String userOpenid, String messageId) {
-        try {
-            messageApi.recallC2c(userOpenid, messageId);
-            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
-                    .field("用户", userOpenid)
-                    .field("msg_id", messageId)
-                    .success("撤回单聊消息");
-        } catch (ApiException e) {
-            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
-                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
-                return;
-            }
-            throw e;
-        }
+        messaging.recallC2c(userOpenid, messageId);
     }
 
     /**
@@ -1000,6 +1038,7 @@ public class Bot implements AutoCloseable {
      * @param url         公网 URL
      * @return file_info
      */
+    @Deprecated(forRemoval = true)
     public FileInfo uploadGroupMediaUrl(String groupOpenid, FileType fileType, String url) {
         return mediaActions.uploadGroupUrl(groupOpenid, fileType, url);
     }
@@ -1012,6 +1051,7 @@ public class Bot implements AutoCloseable {
      * @param url        公网 URL
      * @return file_info
      */
+    @Deprecated(forRemoval = true)
     public FileInfo uploadC2cMediaUrl(String userOpenid, FileType fileType, String url) {
         return mediaActions.uploadC2cUrl(userOpenid, fileType, url);
     }
@@ -1025,6 +1065,7 @@ public class Bot implements AutoCloseable {
      * @param file     本地路径
      * @return file_info
      */
+    @Deprecated(forRemoval = true)
     public FileInfo uploadMedia(Scope scope, String openid, FileType fileType, Path file) {
         return mediaActions.upload(scope, openid, fileType, file);
     }
@@ -1038,6 +1079,7 @@ public class Bot implements AutoCloseable {
      * @param target   被动回复目标，可 null 表示主动
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult sendMedia(Scope scope, String openid, String fileInfo, ReplyTarget target) {
         return mediaActions.send(scope, openid, fileInfo, target);
     }
@@ -1311,10 +1353,9 @@ public class Bot implements AutoCloseable {
      * @param msgId     被动消息 ID，可 null
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult channelSendText(String channelId, String content, String msgId) {
-        var sent = channelApi.sendText(channelId, content, msgId);
-        return new MessageIdResult(sent == null ? null : sent.id(),
-                sent == null ? null : sent.timestamp(), null);
+        return channelActions.sendText(channelId, content, msgId);
     }
 
     /**
@@ -1325,10 +1366,9 @@ public class Bot implements AutoCloseable {
      * @param msgId     被动消息 ID，可 null
      * @return 发送结果
      */
+    @Deprecated(forRemoval = true)
     public MessageIdResult channelSendMarkdown(String channelId, String markdown, String msgId) {
-        var sent = channelApi.sendMarkdown(channelId, markdown, msgId);
-        return new MessageIdResult(sent == null ? null : sent.id(),
-                sent == null ? null : sent.timestamp(), null);
+        return channelActions.sendMarkdown(channelId, markdown, msgId);
     }
 
     /**
@@ -1402,6 +1442,13 @@ public class Bot implements AutoCloseable {
     }
 
     /**
+     * @return 跨实例存储集合（未配置时为空集合）
+     */
+    public ClusterStores clusterStores() {
+        return clusterStores;
+    }
+
+    /**
      * @return HTTP 传输
      */
     public Transport transport() {
@@ -1468,6 +1515,7 @@ public class Bot implements AutoCloseable {
         private ConnectListener connectListener;
         private int asyncPoolSize = 8;
         private com.xuanji.qqbot.log.LogConfig logConfig;
+        private ClusterStores clusterStores;
 
         /**
          * @param appId AppID
@@ -1559,6 +1607,17 @@ public class Bot implements AutoCloseable {
         }
 
         /**
+         * 跨实例存储集合（token/去重/msg_seq/配额）；不配置时全部使用内存实现。
+         *
+         * @param clusterStores 存储集合
+         * @return this
+         */
+        public Builder clusterStores(ClusterStores clusterStores) {
+            this.clusterStores = clusterStores;
+            return this;
+        }
+
+        /**
          * 异步门面线程池大小（{@link Bot#async()}）。
          *
          * @param size 线程数，默认 8
@@ -1594,7 +1653,7 @@ public class Bot implements AutoCloseable {
             );
         }
             boolean own = transport == null;
-            Bot created = new Bot(opts, transport, own, null, logConfig);
+            Bot created = new Bot(opts, transport, own, null, logConfig, clusterStores);
             created.asyncPoolSize = this.asyncPoolSize;
             return created;
         }

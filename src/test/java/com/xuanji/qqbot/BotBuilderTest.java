@@ -48,4 +48,12 @@ class BotBuilderTest {
             assertNotNull(bot.connection());
         }
     }
+
+    @Test
+    void exposesClusterStores() {
+        ClusterStores stores = ClusterStores.none();
+        try (Bot bot = Bot.builder().appId("1").appSecret("s").clusterStores(stores).build()) {
+            assertSame(stores, bot.clusterStores());
+        }
+    }
 }

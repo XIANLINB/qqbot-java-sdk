@@ -1,22 +1,25 @@
 package com.xuanji.qqbot.facade;
 
-import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.api.ChannelApi;
 import com.xuanji.qqbot.event.Event;
 import com.xuanji.qqbot.model.message.MessageIdResult;
 import com.xuanji.qqbot.model.message.OutgoingMessage;
+import com.xuanji.qqbot.reply.ReplyRouter;
 
 /**
  * 频道域能力门面：子频道文本/Markdown/图片/Embed、撤回、论坛。
  */
 public final class ChannelActions {
-    private final Bot bot;
+    private final ChannelApi channelApi;
+    private final ReplyRouter replyRouter;
 
     /**
-     * @param bot 所属机器人
+     * @param channelApi  频道 API
+     * @param replyRouter 被动回复路由器
      */
-    public ChannelActions(Bot bot) {
-        this.bot = bot;
+    public ChannelActions(ChannelApi channelApi, ReplyRouter replyRouter) {
+        this.channelApi = channelApi;
+        this.replyRouter = replyRouter;
     }
 
     /**
@@ -25,7 +28,7 @@ public final class ChannelActions {
      * @return 发送结果
      */
     public MessageIdResult reply(Event event, OutgoingMessage msg) {
-        return bot.reply(event, msg);
+        return replyRouter.reply(event, msg);
     }
 
     /**
@@ -35,7 +38,9 @@ public final class ChannelActions {
      * @return 发送结果
      */
     public MessageIdResult sendText(String channelId, String content, String msgId) {
-        return bot.channelSendText(channelId, content, msgId);
+        var sent = channelApi.sendText(channelId, content, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
     }
 
     /**
@@ -45,13 +50,26 @@ public final class ChannelActions {
      * @return 发送结果
      */
     public MessageIdResult sendMarkdown(String channelId, String markdown, String msgId) {
-        return bot.channelSendMarkdown(channelId, markdown, msgId);
+        var sent = channelApi.sendMarkdown(channelId, markdown, msgId);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
+    }
+
+    /**
+     * @param channelId 子频道 ID
+     * @param embed     Embed
+     * @return 发送结果
+     */
+    public MessageIdResult sendEmbed(String channelId, com.xuanji.qqbot.model.channel.Embed embed) {
+        var sent = channelApi.sendEmbed(channelId, embed, null);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
     }
 
     /**
      * @return 频道 API（成员/身份组/权限/公告/精华/日程等）
      */
     public ChannelApi api() {
-        return bot.channel();
+        return channelApi;
     }
 }

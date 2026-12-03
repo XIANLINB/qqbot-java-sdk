@@ -38,6 +38,8 @@ public final class TokenSource {
     private final Duration margin;
     /** Bot 级日志配置；null 使用静态默认 */
     private final com.xuanji.qqbot.log.LogConfig logConfig;
+    /** 跨实例 token 存储；null 表示单实例内存 */
+    private final TokenStore tokenStore;
 
     private final Object lock = new Object();
     private volatile AccessToken cached;
@@ -61,12 +63,24 @@ public final class TokenSource {
      */
     public TokenSource(Transport transport, QqBotOptions options,
                        com.xuanji.qqbot.log.LogConfig logConfig) {
+        this(transport, options, logConfig, null);
+    }
+
+    /**
+     * @param transport  HTTP 传输
+     * @param options    客户端配置
+     * @param logConfig  Bot 级日志配置
+     * @param tokenStore 跨实例 token 存储；null 表示单实例
+     */
+    public TokenSource(Transport transport, QqBotOptions options,
+                       com.xuanji.qqbot.log.LogConfig logConfig, TokenStore tokenStore) {
         this.transport = Objects.requireNonNull(transport, "transport");
         this.baseUri = options.baseUri();
         this.appId = options.credentials().appId();
         this.appSecret = options.credentials().appSecret();
         this.margin = options.tokenRefreshMargin();
         this.logConfig = logConfig;
+        this.tokenStore = tokenStore;
     }
 
     /**
@@ -89,6 +103,21 @@ public final class TokenSource {
             if (current != null && current.isUsable(now, margin.toSeconds())) {
                 return current.token();
             }
+            // 先看跨实例共享 token，避免每个副本同时刷新
+            if (tokenStore != null) {
+                try {
+                    TokenStore.StoredToken stored = tokenStore.get(appId);
+                    if (stored != null && stored.token() != null && stored.expiresAt() != null) {
+                        AccessToken shared = new AccessToken(stored.token(), stored.expiresAt());
+                        if (shared.isUsable(now, margin.toSeconds())) {
+                            cached = shared;
+                            return shared.token();
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    log.debug("[AUTH] 读取共享 token 失败，回退本地: {}", e.toString());
+                }
+            }
             // 刷新失败后的快速失败窗口：等待线程不再各自 fetch，最多等到 retryAfter。
             // 旧 token 若还在真实有效期内则继续复用；否则直接抛出上一次失败。
             if (lastFailure != null && System.currentTimeMillis() < retryAfterEpochMs) {
@@ -102,6 +131,14 @@ public final class TokenSource {
                 failureCount = 0;
                 lastFailure = null;
                 retryAfterEpochMs = 0L;
+                if (tokenStore != null) {
+                    try {
+                        tokenStore.put(appId, new TokenStore.StoredToken(
+                                cached.token(), cached.expiresAt()));
+                    } catch (RuntimeException e) {
+                        log.debug("[AUTH] 写入共享 token 失败: {}", e.toString());
+                    }
+                }
                 return cached.token();
             } catch (RuntimeException e) {
                 // 刷新失败：旧 token 还在真实有效期内则兜底续用
@@ -132,6 +169,13 @@ public final class TokenSource {
             lastFailure = null;
             retryAfterEpochMs = 0L;
             failureCount = 0;
+            if (tokenStore != null) {
+                try {
+                    tokenStore.remove(appId);
+                } catch (RuntimeException e) {
+                    log.debug("[AUTH] 删除共享 token 失败: {}", e.toString());
+                }
+            }
         }
     }
 

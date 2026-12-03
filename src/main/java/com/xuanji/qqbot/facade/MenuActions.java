@@ -1,25 +1,24 @@
 package com.xuanji.qqbot.facade;
 
-import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.api.MenuPanelApi;
 
 /**
  * 菜单 / 指令面板能力门面。
  */
 public final class MenuActions {
-    private final Bot bot;
+    private final MenuPanelApi menuPanelApi;
 
     /**
-     * @param bot 所属机器人
+     * @param menuPanelApi 菜单/面板 API
      */
-    public MenuActions(Bot bot) {
-        this.bot = bot;
+    public MenuActions(MenuPanelApi menuPanelApi) {
+        this.menuPanelApi = menuPanelApi;
     }
 
     /**
      * @return 菜单与面板 API
      */
     public MenuPanelApi api() {
-        return bot.menuPanel();
+        return menuPanelApi;
     }
 }

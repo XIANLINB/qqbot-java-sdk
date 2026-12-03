@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
  */
 public final class WebhookCodec {
     private final String appSecret;
+    /** 跨实例重放存储；null 使用内置内存表 */
+    private final ReplayStore replayStore;
     /** 已用过的签名（timestamp+signature），用于窗口内防重放 */
     private final Map<String, Long> usedSignatures = new ConcurrentHashMap<>();
     private static final int MAX_USED_SIGNATURES = 20_000;
@@ -48,7 +50,12 @@ public final class WebhookCodec {
     private static final int EVENT_TS_MAX_LENGTH = 13;
 
     private WebhookCodec(String appSecret) {
+        this(appSecret, null);
+    }
+
+    private WebhookCodec(String appSecret, ReplayStore replayStore) {
         this.appSecret = appSecret;
+        this.replayStore = replayStore;
     }
 
     /**
@@ -57,6 +64,15 @@ public final class WebhookCodec {
      */
     public static WebhookCodec of(String appSecret) {
         return new WebhookCodec(appSecret);
+    }
+
+    /**
+     * @param appSecret   AppSecret
+     * @param replayStore 跨实例防重放存储；null 使用内存表
+     * @return 编解码器
+     */
+    public static WebhookCodec of(String appSecret, ReplayStore replayStore) {
+        return new WebhookCodec(appSecret, replayStore);
     }
 
     /**
@@ -182,12 +198,15 @@ public final class WebhookCodec {
         if (!verify(signatureHex, timestamp, rawBody)) {
             return false;
         }
+        String key = timestamp.trim() + ":" + signatureHex.trim();
+        if (replayStore != null) {
+            return replayStore.markIfNew(key, TIMESTAMP_TOLERANCE_SECONDS * 1000L);
+        }
         long now = System.currentTimeMillis();
         if (usedSignatures.size() > MAX_USED_SIGNATURES) {
             long cutoff = now - TIMESTAMP_TOLERANCE_SECONDS * 1000L;
             usedSignatures.entrySet().removeIf(e -> e.getValue() < cutoff);
         }
-        String key = timestamp.trim() + ":" + signatureHex.trim();
         Long previous = usedSignatures.putIfAbsent(key, now);
         return previous == null;
     }

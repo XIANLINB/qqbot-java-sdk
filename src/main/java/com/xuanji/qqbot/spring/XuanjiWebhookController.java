@@ -33,6 +33,7 @@ public class XuanjiWebhookController {
     private final boolean requireCallbackUa;
     private final int rateLimitQpm;
     private final java.util.Set<String> allowedIps;
+    private final com.xuanji.qqbot.webhook.ReplayStore replayStore;
     private final Map<String, WebhookCodec> codecs = new ConcurrentHashMap<>();
     private final Map<String, java.util.Deque<Long>> rateBuckets = new ConcurrentHashMap<>();
 
@@ -41,7 +42,7 @@ public class XuanjiWebhookController {
      * @param allowValidation 是否允许应答 op=13 回调地址验证；初始化完成后可关闭
      */
     public XuanjiWebhookController(BotRegistry registry, boolean allowValidation) {
-        this(registry, allowValidation, true, false, 0, java.util.Set.of());
+        this(registry, allowValidation, true, false, 0, java.util.Set.of(), null);
     }
 
     /**
@@ -51,16 +52,19 @@ public class XuanjiWebhookController {
      * @param requireCallbackUa   是否要求 QQBot-Callback UA
      * @param rateLimitQpm        每机器人每分钟回调上限；0=不限
      * @param allowedIps          允许的来源 IP；空=不限
+     * @param replayStore         跨实例防重放存储；null 使用内存
      */
     public XuanjiWebhookController(BotRegistry registry, boolean allowValidation,
                                    boolean requireJsonContentType, boolean requireCallbackUa,
-                                   int rateLimitQpm, java.util.Set<String> allowedIps) {
+                                   int rateLimitQpm, java.util.Set<String> allowedIps,
+                                   com.xuanji.qqbot.webhook.ReplayStore replayStore) {
         this.registry = registry;
         this.allowValidation = allowValidation;
         this.requireJsonContentType = requireJsonContentType;
         this.requireCallbackUa = requireCallbackUa;
         this.rateLimitQpm = Math.max(0, rateLimitQpm);
         this.allowedIps = allowedIps == null ? java.util.Set.of() : java.util.Set.copyOf(allowedIps);
+        this.replayStore = replayStore;
     }
 
     /**
@@ -114,7 +118,7 @@ public class XuanjiWebhookController {
             return;
         }
         WebhookCodec codec = codecs.computeIfAbsent(entry.appId(),
-                k -> WebhookCodec.of(entry.appSecret()));
+                k -> WebhookCodec.of(entry.appSecret(), replayStore));
         if (!rateAllowed(entry.appId())) {
             log.warn("[{}][webhook] 回调超过本地限流 {} qpm", entry.tag(), rateLimitQpm);
             response.setStatus(429);

@@ -1,2 +1,3 @@
 com.xuanji.qqbot.spring.XuanjiAutoConfiguration
 com.xuanji.qqbot.spring.QqbotObservabilityAutoConfiguration
+com.xuanji.qqbot.spring.QqbotRedisAutoConfiguration

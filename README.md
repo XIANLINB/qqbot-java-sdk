@@ -286,6 +286,10 @@ long bits = bot.intents();
 | `xuanji.retry.max-retries` | `2` | API 重试次数（默认不重试 POST） |
 | `xuanji.retry.retry-post` | `false` | 是否允许重试 POST（仅幂等场景开启） |
 | `xuanji.observability.enable` | `true` | 有 Actuator/Micrometer 时启用健康与指标 |
+| `xuanji.cluster.enabled` | `false` | 启用 Redis 跨实例 token/去重/msg_seq/配额/重放 |
+| `xuanji.cluster.host` | `localhost` | Redis 主机 |
+| `xuanji.cluster.port` | `6379` | Redis 端口 |
+| `xuanji.cluster.prefix` | `qqbot` | Redis key 前缀 |
 | `xuanji.log.success` | `true` | 成功日志开关 |
 | `xuanji.log.slow-handler-ms` | `1000` | 慢处理阈值；`0`=关闭 |
 | `xuanji.debug.raw-payload` | `false` | 打印原始报文与请求/响应体（生产建议关闭） |
@@ -293,6 +297,32 @@ long bits = bot.intents();
 | `xuanji.websocket.enable` / `app-id` / `app-secret` | — | 旧单机器人写法 |
 | `xuanji.websocket.subscribe-all` / `events` / `fail-fast` | `true` / — / `true` | 旧写法订阅与启动策略 |
 | `xuanji.webhook.enable` / `app-id` / `app-secret` / `path` | — | 旧单机器人 webhook 写法 |
+
+### 跨实例（Redis）
+
+多副本部署时，把 `xuanji.cluster.enabled` 设为 `true`，并引入 Jedis（SDK 中是 optional 依赖）：
+
+```xml
+<dependency>
+    <groupId>redis.clients</groupId>
+    <artifactId>jedis</artifactId>
+    <version>5.2.0</version>
+</dependency>
+```
+
+```yaml
+xuanji:
+  cluster:
+    enabled: true
+    host: redis.internal
+    port: 6379
+    prefix: qqbot:prod
+```
+
+启用后自动替换：access_token 共享、事件去重、被动 msg_seq、主动配额、Webhook 防重放。
+Redis 故障时 token/去重/seq/配额回退本地内存，防重放按安全优先拒绝；key 都带
+`prefix`，便于多环境隔离。纯 Java 用户可用 `RedisStores.create(...)` +
+`Bot.builder().clusterStores(...)` 手动装配。
 
 ## 日志与排错
 

@@ -43,6 +43,34 @@ class TokenSourceTest {
     }
 
     @Test
+    void usesSharedTokenStoreBeforeFetching() {
+        FakeTransport t = new FakeTransport("aaa", "bbb");
+        TokenStore store = new TokenStore() {
+            private StoredToken value = new StoredToken("shared",
+                    java.time.Instant.now().plusSeconds(3600));
+
+            @Override
+            public StoredToken get(String appId) {
+                return value;
+            }
+
+            @Override
+            public void put(String appId, StoredToken stored) {
+                value = stored;
+            }
+
+            @Override
+            public void remove(String appId) {
+                value = null;
+            }
+        };
+        TokenSource src = new TokenSource(t,
+                QqBotOptions.defaults(new Credentials("id", "secret")), null, store);
+        assertEquals("shared", src.accessToken());
+        assertEquals(0, t.calls.get());
+    }
+
+    @Test
     void cachesTokenWithinLifetime() {
         FakeTransport t = new FakeTransport("aaa", "bbb");
         QqBotOptions opts = QqBotOptions.defaults(new Credentials("id", "secret"));

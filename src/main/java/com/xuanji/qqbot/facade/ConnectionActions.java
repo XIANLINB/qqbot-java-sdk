@@ -1,6 +1,5 @@
 package com.xuanji.qqbot.facade;
 
-import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.event.Subscriptions;
 import com.xuanji.qqbot.runtime.BotRuntime;
 import com.xuanji.qqbot.ws.ConnectState;
@@ -13,19 +12,19 @@ import java.util.Objects;
  * 连接生命周期门面：建连、状态快照、关闭。
  */
 public final class ConnectionActions {
-    private final Bot bot;
     private final BotRuntime runtime;
     private final Subscriptions subscriptions;
+    private final Runnable closeAction;
 
     /**
-     * @param bot           所属机器人
      * @param runtime       连接内核
      * @param subscriptions 运行时订阅（记录协议 intents）
+     * @param closeAction   完整机器人关闭动作（由装配层注入）
      */
-    public ConnectionActions(Bot bot, BotRuntime runtime, Subscriptions subscriptions) {
-        this.bot = Objects.requireNonNull(bot, "bot");
+    public ConnectionActions(BotRuntime runtime, Subscriptions subscriptions, Runnable closeAction) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.subscriptions = Objects.requireNonNull(subscriptions, "subscriptions");
+        this.closeAction = Objects.requireNonNull(closeAction, "closeAction");
     }
 
     /**
@@ -81,6 +80,6 @@ public final class ConnectionActions {
      * 关闭机器人（含网关、事件 drain、HTTP 通道）。
      */
     public void close() {
-        bot.close();
+        closeAction.run();
     }
 }

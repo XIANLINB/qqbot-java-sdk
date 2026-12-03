@@ -58,6 +58,9 @@ public class XuanjiProperties {
     /** 重试配置 */
     private final Retry retry = new Retry();
 
+    /** 跨实例存储配置 */
+    private final Cluster cluster = new Cluster();
+
     /** @deprecated 旧单机器人 WebSocket 配置，bots 为空时兼容使用 */
     @Deprecated
     private final Websocket websocket = new Websocket();
@@ -92,6 +95,64 @@ public class XuanjiProperties {
 
     public Retry getRetry() {
         return retry;
+    }
+
+    public Cluster getCluster() {
+        return cluster;
+    }
+
+    /**
+     * 跨实例存储配置；默认关闭，使用内存实现。
+     */
+    public static class Cluster {
+        /** 是否启用 Redis 跨实例存储 */
+        private boolean enabled = false;
+        /** 存储类型，目前支持 redis */
+        private String provider = "redis";
+        private String host = "localhost";
+        private int port = 6379;
+        /** key 前缀，便于多环境隔离 */
+        private String prefix = "qqbot";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getHost() {
+            return host;
+        }
+
+        public void setHost(String host) {
+            this.host = host;
+        }
+
+        public int getPort() {
+            return port;
+        }
+
+        public void setPort(int port) {
+            this.port = port;
+        }
+
+        public String getPrefix() {
+            return prefix;
+        }
+
+        public void setPrefix(String prefix) {
+            this.prefix = prefix;
+        }
     }
 
     /**

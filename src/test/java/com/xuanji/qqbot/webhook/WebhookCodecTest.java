@@ -111,6 +111,20 @@ class WebhookCodecTest {
         assertTrue(codec.verify(hex, ts, raw), "纯验签仍保持无状态");
     }
 
+    @Test
+    void verifyOnceUsesExternalReplayStore() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ReplayStore store = (key, ttl) -> calls.getAndIncrement() == 0;
+        WebhookCodec codec = WebhookCodec.of(SECRET, store);
+        String ts = String.valueOf(System.currentTimeMillis() / 1000L);
+        byte[] raw = body("{\"op\":0,\"t\":\"READY\",\"d\":{}}");
+        String hex = HexFormat.of().formatHex(
+                Ed25519.sign(SECRET, concat(ts.getBytes(StandardCharsets.UTF_8), raw)));
+        assertTrue(codec.verifyOnce(hex, ts, raw));
+        assertFalse(codec.verifyOnce(hex, ts, raw));
+        assertEquals(2, calls.get());
+    }
+
     /** 分发链路：op=0 的真实事件要落到事件总线。 */
     @Test
     void dispatchDeliversToEventBus() {

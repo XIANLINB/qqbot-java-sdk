@@ -1,8 +1,13 @@
 package com.xuanji.qqbot.facade;
 
-import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.event.Event;
+import com.xuanji.qqbot.event.Events;
+import com.xuanji.qqbot.exception.ApiException;
+import com.xuanji.qqbot.exception.ErrorCodes;
+import com.xuanji.qqbot.log.LogConfig;
+import com.xuanji.qqbot.log.LogDomain;
+import com.xuanji.qqbot.log.SdkLog;
 import com.xuanji.qqbot.model.keyboard.Keyboard;
 import com.xuanji.qqbot.model.media.Scope;
 import com.xuanji.qqbot.model.message.ArkMsg;
@@ -17,31 +22,37 @@ import com.xuanji.qqbot.model.message.ReplyTarget;
 import com.xuanji.qqbot.model.message.StreamMessage;
 import com.xuanji.qqbot.model.message.StreamMessageResult;
 import com.xuanji.qqbot.reply.ReplyRouter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 消息能力门面：被动回复、主动发送、撤回、输入中、流式。
  * <p>
- * 这是从 {@link Bot} 拆出的领域入口，新代码建议使用 {@code bot.messaging()}；
- * {@code Bot} 上原有方法继续保留，作为兼容层。
+ * 这是从 Bot 拆出的领域入口，新代码建议使用 {@code bot.messaging()}；
+ * 门面只依赖 API / 事件 / 日志，不反向依赖 Bot。
  */
 public final class Messaging {
-    private final Bot bot;
+    private static final Logger log = LoggerFactory.getLogger(Messaging.class);
     private final ReplyRouter replyRouter;
     private final MessageApi messageApi;
     private final MsgSeqAllocator seqAllocator;
+    private final Events events;
+    private final LogConfig logConfig;
 
     /**
-     * @param bot         所属机器人
-     * @param replyRouter 被动回复路由器
-     * @param messageApi  群/单聊消息 API
+     * @param replyRouter  被动回复路由器
+     * @param messageApi   群/单聊消息 API
      * @param seqAllocator 被动回复 msg_seq 分配器
+     * @param events       事件总线（仅用于日志标签）
+     * @param logConfig    Bot 级日志配置
      */
-    public Messaging(Bot bot, ReplyRouter replyRouter, MessageApi messageApi,
-                     MsgSeqAllocator seqAllocator) {
-        this.bot = bot;
+    public Messaging(ReplyRouter replyRouter, MessageApi messageApi, MsgSeqAllocator seqAllocator,
+                     Events events, LogConfig logConfig) {
         this.replyRouter = replyRouter;
         this.messageApi = messageApi;
         this.seqAllocator = seqAllocator;
+        this.events = events;
+        this.logConfig = logConfig;
     }
 
     /**
@@ -524,7 +535,19 @@ public final class Messaging {
      * @param messageId   消息 id
      */
     public void recallGroup(String groupOpenid, String messageId) {
-        bot.recallGroupMsg(groupOpenid, messageId);
+        try {
+            messageApi.recallGroup(groupOpenid, messageId);
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
+                    .field("群", groupOpenid)
+                    .field("msg_id", messageId)
+                    .success("撤回群消息");
+        } catch (ApiException e) {
+            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
+                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
+                return;
+            }
+            throw e;
+        }
     }
 
     /**
@@ -532,7 +555,19 @@ public final class Messaging {
      * @param messageId  消息 id
      */
     public void recallC2c(String userOpenid, String messageId) {
-        bot.recallC2cMsg(userOpenid, messageId);
+        try {
+            messageApi.recallC2c(userOpenid, messageId);
+            SdkLog.of(log, LogDomain.ACT, events.botTag(), logConfig)
+                    .field("用户", userOpenid)
+                    .field("msg_id", messageId)
+                    .success("撤回单聊消息");
+        } catch (ApiException e) {
+            if (ErrorCodes.isAlreadyRecalled(e.errCode())) {
+                log.info("[{}][撤回] 消息已处于撤回状态，忽略重复撤回: {}", events.botTag(), messageId);
+                return;
+            }
+            throw e;
+        }
     }
 
     /**

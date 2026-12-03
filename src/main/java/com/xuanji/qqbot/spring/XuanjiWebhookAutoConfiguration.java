@@ -39,13 +39,15 @@ public class XuanjiWebhookAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public XuanjiWebhookController xuanjiWebhookController(BotRegistry registry,
-                                                           XuanjiProperties props) {
+                                                           XuanjiProperties props,
+                                                           org.springframework.beans.factory.ObjectProvider<com.xuanji.qqbot.webhook.ReplayStore> replayStore) {
         XuanjiProperties.Webhook webhook = props.getWebhook();
         return new XuanjiWebhookController(registry, webhook.isAllowValidation(),
                 webhook.isRequireJsonContentType(), webhook.isRequireCallbackUa(),
                 webhook.getRateLimitQpm(),
                 webhook.getAllowedIps() == null ? java.util.Set.of()
-                        : new java.util.LinkedHashSet<>(webhook.getAllowedIps()));
+                        : new java.util.LinkedHashSet<>(webhook.getAllowedIps()),
+                replayStore.getIfAvailable());
     }
 
     /**

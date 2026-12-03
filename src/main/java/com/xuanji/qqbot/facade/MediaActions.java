@@ -1,6 +1,5 @@
 package com.xuanji.qqbot.facade;
 
-import com.xuanji.qqbot.Bot;
 import com.xuanji.qqbot.api.MediaApi;
 import com.xuanji.qqbot.api.MediaLibraryApi;
 import com.xuanji.qqbot.api.MessageApi;
@@ -9,8 +8,10 @@ import com.xuanji.qqbot.model.media.FileInfo;
 import com.xuanji.qqbot.model.media.FileType;
 import com.xuanji.qqbot.model.media.Scope;
 import com.xuanji.qqbot.model.message.MessageIdResult;
+import com.xuanji.qqbot.model.message.OutgoingMessage;
 import com.xuanji.qqbot.model.message.PostMessage;
 import com.xuanji.qqbot.model.message.ReplyTarget;
+import com.xuanji.qqbot.reply.ReplyRouter;
 
 import java.nio.file.Path;
 import java.util.Objects;
@@ -19,22 +20,23 @@ import java.util.Objects;
  * 富媒体能力门面：上传、发送、素材库。
  */
 public final class MediaActions {
-    private final Bot bot;
     private final MediaApi mediaApi;
     private final MessageApi messageApi;
     private final MediaLibraryApi libraryApi;
+    private final ReplyRouter replyRouter;
 
     /**
-     * @param bot        所属机器人
-     * @param mediaApi   富媒体上传 API
-     * @param messageApi 消息发送 API
-     * @param libraryApi 素材库 API
+     * @param mediaApi    富媒体上传 API
+     * @param messageApi  消息发送 API
+     * @param libraryApi  素材库 API
+     * @param replyRouter 被动回复路由器
      */
-    public MediaActions(Bot bot, MediaApi mediaApi, MessageApi messageApi, MediaLibraryApi libraryApi) {
-        this.bot = bot;
+    public MediaActions(MediaApi mediaApi, MessageApi messageApi, MediaLibraryApi libraryApi,
+                        ReplyRouter replyRouter) {
         this.mediaApi = mediaApi;
         this.messageApi = messageApi;
         this.libraryApi = libraryApi;
+        this.replyRouter = replyRouter;
     }
 
     /**
@@ -91,7 +93,7 @@ public final class MediaActions {
      * @return 发送结果
      */
     public MessageIdResult replyMedia(Event event, String fileInfo) {
-        return bot.replyMedia(event, fileInfo);
+        return replyRouter.reply(event, OutgoingMessage.media(fileInfo));
     }
 
     /**

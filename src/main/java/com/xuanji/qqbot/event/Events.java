@@ -23,6 +23,12 @@ import java.util.function.Consumer;
  */
 public final class Events {
     private static final Logger log = LoggerFactory.getLogger(Events.class);
+    /** 事件名 -> 解码器；新增事件只注册，不改 switch */
+    private static final Map<String, EventDecoder> DECODERS = new ConcurrentHashMap<>();
+
+    static {
+        registerDefaults();
+    }
 
     private final Executor executor;
     private final Subscriptions subscriptions;
@@ -562,6 +568,71 @@ public final class Events {
     }
 
     /**
+     * 注册/覆盖一个事件解码器（插件可扩展自定义事件）。
+     *
+     * @param type    事件名
+     * @param decoder 解码器
+     */
+    public static void register(String type, EventDecoder decoder) {
+        if (type != null && decoder != null) {
+            DECODERS.put(type, decoder);
+        }
+    }
+
+    private static void registerDefaults() {
+        register(EventType.C2C_MESSAGE_CREATE,
+                (t, d, id) -> com.xuanji.qqbot.event.internal.MessagePayload.from(d).toC2c(id));
+        register(EventType.GROUP_AT_MESSAGE_CREATE,
+                (t, d, id) -> com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroupAt(id));
+        register(EventType.GROUP_MESSAGE_CREATE,
+                (t, d, id) -> com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroup(id));
+
+        register(EventType.GROUP_ADD_ROBOT, recordDecoder(GroupAddRobot.class));
+        register(EventType.GROUP_DEL_ROBOT, recordDecoder(GroupDelRobot.class));
+        register(EventType.FRIEND_ADD, recordDecoder(FriendAdd.class));
+        register(EventType.FRIEND_DEL, recordDecoder(FriendDel.class));
+        register(EventType.C2C_MSG_REJECT, recordDecoder(C2cMsgReject.class));
+        register(EventType.C2C_MSG_RECEIVE, recordDecoder(C2cMsgReceive.class));
+        register(EventType.GROUP_MSG_REJECT, recordDecoder(GroupMsgReject.class));
+        register(EventType.GROUP_MSG_RECEIVE, recordDecoder(GroupMsgReceive.class));
+        register(EventType.GROUP_JOIN_REQUEST, recordDecoder(GroupJoinRequest.class));
+        register(EventType.SUBSCRIBE_MESSAGE_STATUS, recordDecoder(SubscribeMessageStatus.class));
+        register(EventType.INTERACTION_CREATE, recordDecoder(InteractionCreate.class));
+
+        register(EventType.GROUP_MEMBER_ADD,
+                (t, d, id) -> com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toAdd(id));
+        register(EventType.GROUP_MEMBER_REMOVE,
+                (t, d, id) -> com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toRemove(id));
+
+        registerAll((t, d, id) -> channelMessage(d, id, t),
+                EventType.AT_MESSAGE_CREATE, EventType.MESSAGE_CREATE, EventType.DIRECT_MESSAGE_CREATE);
+        registerAll((t, d, id) -> channelMessageDelete(d, id, t),
+                EventType.MESSAGE_DELETE, EventType.DIRECT_MESSAGE_DELETE, EventType.PUBLIC_MESSAGE_DELETE);
+        registerAll((t, d, id) -> forumEvent(d, id, t),
+                EventType.FORUM_THREAD_CREATE, EventType.FORUM_THREAD_UPDATE,
+                EventType.FORUM_THREAD_DELETE, EventType.FORUM_POST_CREATE,
+                EventType.FORUM_POST_DELETE, EventType.FORUM_REPLY_CREATE,
+                EventType.FORUM_REPLY_DELETE, EventType.FORUM_PUBLISH_AUDIT_RESULT);
+        registerAll((t, d, id) -> channelRawEvent(d, id, t),
+                EventType.GUILD_CREATE, EventType.GUILD_UPDATE, EventType.GUILD_DELETE,
+                EventType.CHANNEL_CREATE, EventType.CHANNEL_UPDATE, EventType.CHANNEL_DELETE,
+                EventType.GUILD_MEMBER_ADD, EventType.GUILD_MEMBER_UPDATE, EventType.GUILD_MEMBER_REMOVE,
+                EventType.MESSAGE_REACTION_ADD, EventType.MESSAGE_REACTION_REMOVE,
+                EventType.AUDIO_START, EventType.AUDIO_FINISH, EventType.AUDIO_ON_MIC, EventType.AUDIO_OFF_MIC,
+                EventType.MESSAGE_AUDIT_PASS, EventType.MESSAGE_AUDIT_REJECT);
+    }
+
+    private static <T extends Event> EventDecoder recordDecoder(Class<T> clazz) {
+        return (type, d, id) -> withEnvelope(Json.mapper().treeToValue(d, clazz), id, type);
+    }
+
+    private static void registerAll(EventDecoder decoder, String... types) {
+        for (String type : types) {
+            register(type, decoder);
+        }
+    }
+
+    /**
      * 将官方事件体反序列化为 SDK 事件对象。
      *
      * @param type       事件名
@@ -574,61 +645,8 @@ public final class Events {
             return null;
         }
         try {
-            Event event = switch (type) {
-                case EventType.C2C_MESSAGE_CREATE ->
-                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toC2c(envelopeId);
-                case EventType.GROUP_AT_MESSAGE_CREATE ->
-                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroupAt(envelopeId);
-                case EventType.GROUP_MESSAGE_CREATE ->
-                        com.xuanji.qqbot.event.internal.MessagePayload.from(d).toGroup(envelopeId);
-                case EventType.GROUP_ADD_ROBOT -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupAddRobot.class), envelopeId, type);
-                case EventType.GROUP_DEL_ROBOT -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupDelRobot.class), envelopeId, type);
-                case EventType.FRIEND_ADD -> withEnvelope(
-                        Json.mapper().treeToValue(d, FriendAdd.class), envelopeId, type);
-                case EventType.FRIEND_DEL -> withEnvelope(
-                        Json.mapper().treeToValue(d, FriendDel.class), envelopeId, type);
-                case EventType.C2C_MSG_REJECT -> withEnvelope(
-                        Json.mapper().treeToValue(d, C2cMsgReject.class), envelopeId, type);
-                case EventType.C2C_MSG_RECEIVE -> withEnvelope(
-                        Json.mapper().treeToValue(d, C2cMsgReceive.class), envelopeId, type);
-                case EventType.GROUP_MSG_REJECT -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupMsgReject.class), envelopeId, type);
-                case EventType.GROUP_MSG_RECEIVE -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupMsgReceive.class), envelopeId, type);
-                case EventType.GROUP_MEMBER_ADD ->
-                        com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toAdd(envelopeId);
-                case EventType.GROUP_MEMBER_REMOVE ->
-                        com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toRemove(envelopeId);
-                case EventType.GROUP_JOIN_REQUEST -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupJoinRequest.class), envelopeId, type);
-                case EventType.SUBSCRIBE_MESSAGE_STATUS -> withEnvelope(
-                        Json.mapper().treeToValue(d, SubscribeMessageStatus.class), envelopeId, type);
-                case EventType.INTERACTION_CREATE -> withEnvelope(
-                        Json.mapper().treeToValue(d, InteractionCreate.class), envelopeId, type);
-                // ---- 频道域 ----
-                case EventType.AT_MESSAGE_CREATE, EventType.MESSAGE_CREATE,
-                     EventType.DIRECT_MESSAGE_CREATE -> channelMessage(d, envelopeId, type);
-                case EventType.MESSAGE_DELETE, EventType.DIRECT_MESSAGE_DELETE,
-                     EventType.PUBLIC_MESSAGE_DELETE ->
-                        channelMessageDelete(d, envelopeId, type);
-                case EventType.FORUM_THREAD_CREATE, EventType.FORUM_THREAD_UPDATE,
-                     EventType.FORUM_THREAD_DELETE, EventType.FORUM_POST_CREATE,
-                     EventType.FORUM_POST_DELETE, EventType.FORUM_REPLY_CREATE,
-                     EventType.FORUM_REPLY_DELETE, EventType.FORUM_PUBLISH_AUDIT_RESULT ->
-                        forumEvent(d, envelopeId, type);
-                // ---- 其余频道事件：生命周期 / 成员 / 表态 / 音频 / 审核，统一用通用模型 ----
-                case EventType.GUILD_CREATE, EventType.GUILD_UPDATE, EventType.GUILD_DELETE,
-                     EventType.CHANNEL_CREATE, EventType.CHANNEL_UPDATE, EventType.CHANNEL_DELETE,
-                     EventType.GUILD_MEMBER_ADD, EventType.GUILD_MEMBER_UPDATE, EventType.GUILD_MEMBER_REMOVE,
-                     EventType.MESSAGE_REACTION_ADD, EventType.MESSAGE_REACTION_REMOVE,
-                     EventType.AUDIO_START, EventType.AUDIO_FINISH, EventType.AUDIO_ON_MIC, EventType.AUDIO_OFF_MIC,
-                     EventType.MESSAGE_AUDIT_PASS, EventType.MESSAGE_AUDIT_REJECT ->
-                        channelRawEvent(d, envelopeId, type);
-                default -> null;
-            };
-            return event;
+            EventDecoder decoder = DECODERS.get(type);
+            return decoder == null ? null : decoder.decode(type, d, envelopeId);
         } catch (Exception e) {
             log.warn("解析事件 {} 失败: {}", type, e.getMessage());
             return null;

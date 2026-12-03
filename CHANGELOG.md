@@ -93,15 +93,19 @@
 - **扩展点**：`DedupStore`（跨实例事件去重）、`MsgSeqStore`（跨实例 msg_seq）、
   `ProactiveQuotaStore`（跨实例主动配额）、`Page` / `PageIterator`（统一分页，
   已接线群成员/黑名单/入群申请）、`model.id` 强类型 ID。
-- **能力门面继续下沉**：回复、被动/主动消息、流式、输入中、富媒体已迁移到 `Messaging` / `MediaActions`，
-  `Bot` 保留兼容委托。
+- **能力门面继续下沉**：回复、被动/主动消息、流式、输入中、富媒体已迁移到 `Messaging` / `MediaActions`；
+  门面不再依赖 `Bot`，`Bot` 旧动作方法标记 `@Deprecated(forRemoval = true)` 并保留兼容委托。
+- **事件解码注册表**：`Events.parse` 的巨型 switch 改为 `EventDecoder` 注册表，插件可 `Events.register(...)`。
+- **跨实例存储**：新增 `ClusterStores`、`TokenStore`、`ReplayStore` 与 `com.xuanji.qqbot.redis`
+  的 Redis 实现（Dedup/MsgSeq/Quota/Token/Replay）；Spring 的 `xuanji.cluster.enabled` 自动装配。
+- **架构守卫**：新增 ArchUnit 规则（facade 不依赖 Bot、api 不依赖 spring、http 不依赖 event）。
 - **消息/成员域防腐层**：群/单聊消息与群成员事件先解析到内部 payload，再映射公共 record。
 - `Json.copyMapper()`：需要自定义 Jackson 时不再修改全局 mapper。
 - **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`；本轮修复 mvnw 执行位、GPG 误签名与 Boot 4 编译问题。
 
 ### 测试与文档
 
-- 测试增至 **236 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
+- 测试增至 **242 个**：新增 Webhook 签名预言机回归、4006/4007 会话清理、握手期 ready、
   TokenSource 刷新失败单飞、去重跨类型/外部存储、频道 Markdown、Builder executor、MsgSeq 有界、
   非 Servlet Spring 上下文、多 `ExecutorService` 装配、事件 drain、429 Retry-After、
   readiness 状态映射、Bot 级日志配置、分页迭代器、Webhook 重放拒绝等用例。

@@ -52,7 +52,8 @@ public class XuanjiAutoConfiguration {
     @ConditionalOnMissingBean(BotRegistry.class)
     public BotRegistry xuanjiBotRegistry(XuanjiProperties props,
                                          @Qualifier("xuanjiEventExecutor")
-                                         ObjectProvider<ExecutorService> eventExecutorProvider) {
+                                         ObjectProvider<ExecutorService> eventExecutorProvider,
+                                         ObjectProvider<com.xuanji.qqbot.ClusterStores> clusterStoresProvider) {
         ExecutorService eventExecutor = eventExecutorProvider.getIfAvailable();
         SdkLog.setSuccessEnabled(props.getLog().isSuccess());
         SdkLog.setSlowThresholdMs(props.getLog().getSlowHandlerMs());
@@ -101,6 +102,7 @@ public class XuanjiAutoConfiguration {
 
             XuanjiProperties.Media m = props.getMedia();
             Bot.Builder builder = Bot.builder().appId(appId).appSecret(secret)
+                    .clusterStores(clusterStoresProvider.getIfAvailable())
                     .logConfig(new com.xuanji.qqbot.log.LogConfig(
                             props.getLog().isSuccess(),
                             props.getLog().getSlowHandlerMs(),
