@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Java](https://img.shields.io/badge/Java-17%2B-orange.svg)](https://adoptium.net/)
 
-[API 文档](https://xianlinb.github.io/qqbot-java-sdk/) · [Releases](https://github.com/XIANLINB/qqbot-java-sdk/releases)
+[API 文档](https://xianlinb.github.io/qqbot-java-sdk/) · [示例目录](examples/) · [Releases](https://github.com/XIANLINB/qqbot-java-sdk/releases)
 
 **让 Java 开发者在 10 分钟内接上 QQ 官方机器人** — 轻量、中文排错、断线自愈
 
@@ -22,7 +22,7 @@
 **凭什么选它**
 
 - **只依赖 3 个库**（Jackson、slf4j、BouncyCastle），Spring 相关全部 `optional`，纯 Java 工程也能直接用
-- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、49 类事件
+- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、51 类事件
 - **排错不用猜**：内置 300 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
 - **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
 
@@ -47,11 +47,30 @@ public static void main(String[] args) {
 - `await()` 负责连接网关并保持非 daemon 运行，Ctrl+C 优雅退出；
 - Spring 用户继续使用下面的注解方式，两种方式可以混用。
 
+## 示例目录
+
+[`examples/`](examples/) 里是可直接复制的单文件示例：
+
+| 示例 | 内容 |
+|---|---|
+| [EchoBot.java](examples/EchoBot.java) | 单聊 + 群 @ 回声 |
+| [GroupAdminBot.java](examples/GroupAdminBot.java) | 禁言 @ 的人、撤回群消息、查群信息 |
+| [SpringEchoPlugin.java](examples/SpringEchoPlugin.java) | Spring Boot 注解版插件 |
+
+```java
+Bot.start(System.getenv("QQBOT_APP_ID"), System.getenv("QQBOT_APP_SECRET"))
+   .onC2c("你好", (msg, bot) -> "你也好")
+   .onGroupAt("你好", (msg, bot) -> "你也好")
+   .await();
+```
+
 ## 目录
 
 | 想了解 | 跳转 |
 |--------|------|
 | 最快跑通 | [快速开始](#快速开始) |
+| 直接复制示例 | [示例目录](examples/)（回声/禁言/撤回/群信息） |
+| 单聊/群聊/私聊方法 | [13 · 场景能力与用法](docs/guide/13-场景能力与用法.md) |
 | 几个必须先搞懂的概念 | [核心概念](#核心概念) |
 | 支持哪些官方能力 | [能力矩阵](#能力矩阵) |
 | 订阅 / 开关事件 | [事件与订阅](#事件与订阅) |
@@ -78,11 +97,11 @@ public static void main(String[] args) {
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.1</version>
+    <version>1.1.2</version>
 </dependency>
 ```
 
-> 1.1.1 已发布到 Maven Central；直接使用上面的依赖即可。
+> 1.1.2 已发布到 Maven Central；直接使用上面的依赖即可。
 
 ## 快速开始
 
@@ -137,7 +156,7 @@ WebSocket 首连失败默认终止应用启动，可加 `xuanji.websocket.fail-f
 
 ### 第二步：写第一个插件
 
-创建一个类，加上 `@Xuanji` 和 `@Component`，用事件注解标记方法即可。
+创建一个类，加上 `@Xuanji`（已含 `@Component`），用事件注解标记方法即可。
 单聊收到「你好」回复「你也好」，群聊被 @「你好」也回复「你也好」：
 
 ```java
@@ -501,6 +520,7 @@ Markdown / 文本内可嵌入：
 | `@SubscribeMessageStatusEvent` | 订阅消息授权变更 |
 | `@InteractionCreateEvent` | 按钮等互动回调 |
 | `@AnyEvent` | 接收全部事件，自行按 `event.type()` 细分 |
+| `@AudioOrLiveChannelMemberEvent` | 音视频/直播子频道成员进出 |
 | `@XuanjiListener("事件名")` | 旧版事件名绑定（仍可用；新代码建议用上面的具体注解） |
 | `@Command` | 内容过滤与 @ 语义：`type`（默认 EXACT，可 PREFIX/SUFFIX/REGEX）、`at`（REQUIRED/ANY/NOT） |
 | `@Order` | 插件类 / 监听方法执行顺序，值小的先触发 |

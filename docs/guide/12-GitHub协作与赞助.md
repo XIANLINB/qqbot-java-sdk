@@ -95,7 +95,7 @@ body:
     id: version
     attributes:
       label: SDK 版本
-      placeholder: 1.1.1
+      placeholder: 1.1.2
     validations:
       required: true
   - type: input
