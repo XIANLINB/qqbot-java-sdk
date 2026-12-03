@@ -76,7 +76,9 @@ public final class ChannelModels {
             @JsonProperty("user") User user,
             @JsonProperty("nick") String nick,
             @JsonProperty("joined_at") String joinedAt,
-            @JsonProperty("roles") List<String> roles
+            @JsonProperty("roles") List<String> roles,
+            /** 部分接口返回 MemberWithGuildID 时带 guild_id */
+            @JsonProperty("guild_id") String guildId
     ) {
         /**
          * @return 用户 ID
@@ -194,6 +196,45 @@ public final class ChannelModels {
             @JsonProperty("end_time") String endTime,
             @JsonProperty("jump_channel_id") String jumpChannelId,
             @JsonProperty("creator") Member creator
+    ) {
+    }
+
+    /**
+     * 频道私信会话对象（官方 DMS）。
+     *
+     * @param guildId    私信会话 guild_id
+     * @param channelId  私信会话 channel_id
+     * @param createTime 创建时间
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Dms(
+            @JsonProperty("guild_id") String guildId,
+            @JsonProperty("channel_id") String channelId,
+            @JsonProperty("create_time") String createTime
+    ) {
+    }
+
+    /**
+     * 子频道在线成员数。
+     *
+     * @param onlineNums 在线人数
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record OnlineNums(
+            @JsonProperty("online_nums") Integer onlineNums
+    ) {
+    }
+
+    /**
+     * 身份组成员分页。
+     *
+     * @param data 成员
+     * @param next 下一页游标
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record RoleMemberPage(
+            @JsonProperty("data") List<Member> data,
+            @JsonProperty("next") String next
     ) {
     }
 

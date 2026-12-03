@@ -171,7 +171,7 @@ public class Bot implements AutoCloseable {
         this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(
                 mediaApi, messageApi, mediaLibraryApi, replyRouter);
         this.groupActions = new com.xuanji.qqbot.facade.GroupActions(
-                messageApi, replyRouter, groupAdminApi);
+                messageApi, replyRouter, groupAdminApi, joinApprovalApi);
         this.c2cActions = new com.xuanji.qqbot.facade.C2cActions(messageApi, replyRouter);
         this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(channelApi, replyRouter);
         this.menuActions = new com.xuanji.qqbot.facade.MenuActions(menuPanelApi);
@@ -1140,6 +1140,15 @@ public class Bot implements AutoCloseable {
      */
     public com.xuanji.qqbot.facade.C2cActions c2c() {
         return c2cActions;
+    }
+
+    /**
+     * 频道私信场景门面。
+     *
+     * @return 私信门面
+     */
+    public com.xuanji.qqbot.facade.DmActions dm() {
+        return channelActions.dm();
     }
 
     /**

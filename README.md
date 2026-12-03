@@ -209,6 +209,8 @@ bot.groups().muteMentioned(msg, Duration.ofMinutes(1));
 富类型统一用 `OutgoingMessage`：`text / markdown / image / media / ark / card / embed`。
 旧 `replyMarkdown / replyArk / ...` 仍兼容，但新代码建议用 `reply(event, OutgoingMessage.xxx(...))`。
 
+单聊/群聊/私聊的完整方法表见 [13 · 场景能力与用法](docs/guide/13-场景能力与用法.md)。
+
 ### 语法糖速览
 
 ```java
@@ -287,7 +289,7 @@ public void onNoAt(GroupMessageCreate msg) {
 | 群管理 | ✅ | 信息 / 成员 / 黑名单 / 禁言 / 入群申请与审批 / 自动审批策略 |
 | 菜单与面板 | ✅ | 自定义菜单、指令面板 CRUD 与投放 |
 | 机器人信息 | ✅ | 详情 / 分享链接 / 用户信息 |
-| 事件 | ✅ | 49 类事件（47 可订阅）+ 目录 + 运行时订阅 |
+| 事件 | ✅ | 51 类事件（49 可订阅）+ 目录 + 运行时订阅 |
 | WebSocket | ✅ | 心跳、Resume、分片、close code 决策、状态快照 |
 | Webhook | ✅ | Ed25519 验签、op=13、op=12 ACK |
 | 错误码 | ✅ | 300 条 + 中文建议 + 异常分型 |
@@ -447,7 +449,7 @@ Markdown / 文本内可嵌入：
 
 | 方法 | 说明 |
 |------|------|
-| `bot.groups() / bot.c2c() / bot.channels()` | **场景门面（最推荐）**：发消息、回复、禁言/踢人/频道动作 |
+| `bot.groups() / bot.c2c() / bot.channels() / bot.dm()` | **场景门面（最推荐）**：发消息、回复、禁言/踢人/频道动作/私信 |
 | `bot.messaging() / mediaActions() / menus() / connection()` | 跨场景/富媒体/菜单/连接门面 |
 | `group()` / `channel()` | 底层 API 兼容入口；新代码用 `groups().api()` / `channels().api()` |
 | `getBotInfo()` | 获取机器人详情 |

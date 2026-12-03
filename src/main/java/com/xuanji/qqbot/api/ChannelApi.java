@@ -169,6 +169,33 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送频道 Ark 消息（原始 Ark 对象）。
+     *
+     * @param channelId 子频道
+     * @param ark       Ark
+     * @param msgId     被动消息 id，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendArk(String channelId, Object ark, String msgId) {
+        return sendMessage(channelId, map("ark", ark, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道引用消息。
+     *
+     * @param channelId          子频道
+     * @param content            文本
+     * @param referenceMessageId 被引用消息 id
+     * @param msgId              被动消息 id，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendReference(String channelId, String content,
+                                                      String referenceMessageId, String msgId) {
+        return sendMessage(channelId, map("content", content,
+                "message_reference", Map.of("message_id", referenceMessageId), "msg_id", msgId));
+    }
+
+    /**
      * 发送频道私信图片消息。
      *
      * @param dmGuildId 私信会话 guild_id
@@ -256,7 +283,19 @@ public final class ChannelApi {
      * @param messageId 消息 ID
      */
     public void recallMessage(String channelId, String messageId) {
-        api.delete("/channels/" + enc(channelId) + "/messages/" + enc(messageId), Void.class);
+        recallMessage(channelId, messageId, false);
+    }
+
+    /**
+     * 撤回子频道消息，可选择隐藏撤回提示。
+     *
+     * @param channelId 子频道 ID
+     * @param messageId 消息 ID
+     * @param hidetip   是否隐藏小灰条
+     */
+    public void recallMessage(String channelId, String messageId, boolean hidetip) {
+        api.delete("/channels/" + enc(channelId) + "/messages/" + enc(messageId)
+                + "?hidetip=" + hidetip, Void.class);
     }
 
     // ==================== 成员 ====================
@@ -275,6 +314,18 @@ public final class ChannelApi {
         appendQuery(q, "limit", limit);
         String path = "/guilds/" + enc(guildId) + "/members";
         return list(q.isEmpty() ? path : path + "?" + q, ChannelModels.Member.class);
+    }
+
+    /**
+     * 获取音视频/直播子频道在线成员数。
+     *
+     * @param channelId 子频道 ID
+     * @return 在线人数
+     */
+    public int onlineNums(String channelId) {
+        ChannelModels.OnlineNums nums = api.get(
+                "/channels/" + enc(channelId) + "/online_nums", ChannelModels.OnlineNums.class);
+        return nums == null || nums.onlineNums() == null ? 0 : nums.onlineNums();
     }
 
     /**
@@ -394,6 +445,24 @@ public final class ChannelApi {
     public List<ChannelModels.Role> memberRoles(String guildId, String userId) {
         return list("/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/roles",
                 ChannelModels.Role.class);
+    }
+
+    /**
+     * 获取身份组下成员（官方仅私域机器人可用）。
+     *
+     * @param guildId    频道 ID
+     * @param roleId     身份组 ID
+     * @param startIndex 游标，首次 null/0
+     * @param limit      1~400，可 null
+     * @return 成员分页
+     */
+    public ChannelModels.RoleMemberPage roleMembers(String guildId, String roleId,
+                                                    String startIndex, Integer limit) {
+        StringBuilder q = new StringBuilder();
+        appendQuery(q, "start_index", startIndex);
+        appendQuery(q, "limit", limit);
+        String path = "/guilds/" + enc(guildId) + "/roles/" + enc(roleId) + "/members";
+        return api.get(q.isEmpty() ? path : path + "?" + q, ChannelModels.RoleMemberPage.class);
     }
 
     // ==================== 子频道权限 ====================
@@ -651,13 +720,28 @@ public final class ChannelApi {
     // ==================== 私信（频道体系）====================
 
     /**
-     * 创建私信会话（频道体系 dm）。
+     * 创建私信会话（官方要求 recipient_id + source_guild_id）。
      *
-     * @param recipientId 接收者 user_id
-     * @return 私信频道（guild_id 即 dm 的 id）
+     * @param recipientId   接收者 user_id
+     * @param sourceGuildId 源频道 ID
+     * @return 私信会话
      */
-    public ChannelModels.Guild createDm(String recipientId) {
-        return api.post("/users/@me/dms", map("recipient_id", recipientId), ChannelModels.Guild.class);
+    public ChannelModels.Dms createDm(String recipientId, String sourceGuildId) {
+        Objects.requireNonNull(recipientId, "recipientId");
+        Objects.requireNonNull(sourceGuildId, "sourceGuildId");
+        return api.post("/users/@me/dms",
+                map("recipient_id", recipientId, "source_guild_id", sourceGuildId),
+                ChannelModels.Dms.class);
+    }
+
+    /**
+     * @param recipientId 接收者 user_id
+     * @return 私信会话
+     * @deprecated 官方要求 source_guild_id，请用 {@link #createDm(String, String)}
+     */
+    @Deprecated
+    public ChannelModels.Dms createDm(String recipientId) {
+        throw new IllegalArgumentException("缺少 source_guild_id，请用 createDm(recipientId, sourceGuildId)");
     }
 
     /**
@@ -684,6 +768,26 @@ public final class ChannelApi {
     public ChannelModels.ChannelMessage sendDmMarkdown(String dmGuildId, String markdown, String msgId) {
         return api.post("/dms/" + enc(dmGuildId) + "/messages",
                 map("markdown", markdown, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+    }
+
+    /**
+     * 撤回频道私信。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param messageId 消息 ID
+     * @param hidetip   是否隐藏撤回提示
+     */
+    public void recallDm(String dmGuildId, String messageId, boolean hidetip) {
+        api.delete("/dms/" + enc(dmGuildId) + "/messages/" + enc(messageId)
+                + "?hidetip=" + hidetip, Void.class);
+    }
+
+    /**
+     * @param dmGuildId 私信会话 guild_id
+     * @param messageId 消息 ID
+     */
+    public void recallDm(String dmGuildId, String messageId) {
+        recallDm(dmGuildId, messageId, false);
     }
 
     // ==================== 论坛 ====================

@@ -1,13 +1,22 @@
 package com.xuanji.qqbot.facade;
 
 import com.xuanji.qqbot.api.GroupAdminApi;
+import com.xuanji.qqbot.api.JoinApprovalStrategyApi;
 import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.event.Event;
 import com.xuanji.qqbot.event.GroupMessageCreate;
 import com.xuanji.qqbot.model.group.BatchRemoveMembersResult;
+import com.xuanji.qqbot.model.group.BlacklistPage;
+import com.xuanji.qqbot.model.group.GroupBotState;
+import com.xuanji.qqbot.model.group.GroupInfo;
+import com.xuanji.qqbot.model.group.GroupMember;
+import com.xuanji.qqbot.model.group.GroupMemberPage;
+import com.xuanji.qqbot.model.group.JoinRequestPage;
+import com.xuanji.qqbot.model.group.RestrictChatSetting;
 import com.xuanji.qqbot.model.group.SetMemberMuteState;
 import com.xuanji.qqbot.model.message.MessageIdResult;
 import com.xuanji.qqbot.model.message.OutgoingMessage;
+import com.xuanji.qqbot.model.message.PostMessage;
 import com.xuanji.qqbot.model.message.User;
 import com.xuanji.qqbot.reply.ReplyRouter;
 
@@ -23,16 +32,20 @@ public final class GroupActions {
     private final MessageApi messageApi;
     private final ReplyRouter replyRouter;
     private final GroupAdminApi groupAdminApi;
+    private final JoinApprovalStrategyApi approvalStrategyApi;
 
     /**
-     * @param messageApi    消息 API
-     * @param replyRouter   被动回复路由器
-     * @param groupAdminApi 群管理 API
+     * @param messageApi        消息 API
+     * @param replyRouter       被动回复路由器
+     * @param groupAdminApi     群管理 API
+     * @param approvalStrategyApi 入群自动审批策略 API
      */
-    public GroupActions(MessageApi messageApi, ReplyRouter replyRouter, GroupAdminApi groupAdminApi) {
+    public GroupActions(MessageApi messageApi, ReplyRouter replyRouter, GroupAdminApi groupAdminApi,
+                        JoinApprovalStrategyApi approvalStrategyApi) {
         this.messageApi = messageApi;
         this.replyRouter = replyRouter;
         this.groupAdminApi = groupAdminApi;
+        this.approvalStrategyApi = approvalStrategyApi;
     }
 
     // ---- 消息 ----
@@ -75,6 +88,42 @@ public final class GroupActions {
      */
     public MessageIdResult send(String groupOpenid, OutgoingMessage msg) {
         return messageApi.postGroup(groupOpenid, msg.post());
+    }
+
+    /**
+     * @param groupOpenid 群
+     * @param markdown    Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult sendMarkdown(String groupOpenid, String markdown) {
+        return messageApi.postGroup(groupOpenid, PostMessage.markdown(markdown));
+    }
+
+    /**
+     * @param groupOpenid 群
+     * @param fileInfo    富媒体 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult sendMedia(String groupOpenid, String fileInfo) {
+        return messageApi.postGroup(groupOpenid, PostMessage.media(fileInfo));
+    }
+
+    /**
+     * @param event 事件
+     * @param markdown Markdown
+     * @return 发送结果
+     */
+    public MessageIdResult replyMarkdown(Event event, String markdown) {
+        return replyRouter.reply(event, OutgoingMessage.markdown(markdown));
+    }
+
+    /**
+     * @param event 事件
+     * @param fileInfo 富媒体 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult replyMedia(Event event, String fileInfo) {
+        return replyRouter.reply(event, OutgoingMessage.media(fileInfo));
     }
 
     /**
@@ -122,6 +171,27 @@ public final class GroupActions {
         }
         groupAdminApi.setMemberMute(groupOpenid, states);
         return states.size();
+    }
+
+    /**
+     * 禁言单个成员。
+     *
+     * @param groupOpenid  群
+     * @param memberOpenid 成员
+     * @param duration     时长
+     */
+    public void muteMember(String groupOpenid, String memberOpenid, Duration duration) {
+        groupAdminApi.muteMember(groupOpenid, memberOpenid, duration);
+    }
+
+    /**
+     * 解除单个成员禁言。
+     *
+     * @param groupOpenid  群
+     * @param memberOpenid 成员
+     */
+    public void unmuteMember(String groupOpenid, String memberOpenid) {
+        groupAdminApi.unmuteMember(groupOpenid, memberOpenid);
     }
 
     /**
@@ -206,9 +276,90 @@ public final class GroupActions {
         return kickMembers(msg.groupOpenid(), openids);
     }
 
-    /**
-     * @return 群管理 API（成员/黑名单/审批等）
-     */
+    // ---- 群信息 / 成员 / 黑名单 / 审批 ----
+
+    /** @param groupOpenid 群 @return 群信息 */
+    public GroupInfo info(String groupOpenid) {
+        return groupAdminApi.getGroupInfo(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @return 机器人群内状态 */
+    public GroupBotState botState(String groupOpenid) {
+        return groupAdminApi.getBotState(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @param cursor 游标 @return 成员页 */
+    public GroupMemberPage members(String groupOpenid, String cursor) {
+        return groupAdminApi.listMembers(groupOpenid, cursor);
+    }
+
+    /** @param groupOpenid 群 @return 成员迭代器 */
+    public Iterable<GroupMember> memberPages(String groupOpenid) {
+        return groupAdminApi.memberPages(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @param memberOpenid 成员 @return 成员 */
+    public GroupMember member(String groupOpenid, String memberOpenid) {
+        return groupAdminApi.getMember(groupOpenid, memberOpenid);
+    }
+
+    /** @param groupOpenid 群 @param cursor 游标 @param limit 条数 @return 黑名单页 */
+    public BlacklistPage blacklist(String groupOpenid, String cursor, Integer limit) {
+        return groupAdminApi.listBlacklist(groupOpenid, cursor, limit);
+    }
+
+    /** @param groupOpenid 群 @return 黑名单迭代器 */
+    public Iterable<BlacklistPage.BlacklistUser> blacklistPages(String groupOpenid) {
+        return groupAdminApi.blacklistPages(groupOpenid, 100);
+    }
+
+    /** @param groupOpenid 群 @param memberOpenids 成员 @return 结果 */
+    public com.xuanji.qqbot.model.group.BlacklistOpResult blacklistAdd(String groupOpenid, List<String> memberOpenids) {
+        return groupAdminApi.blacklistAdd(groupOpenid, memberOpenids);
+    }
+
+    /** @param groupOpenid 群 @param memberOpenids 成员 @return 结果 */
+    public com.xuanji.qqbot.model.group.BlacklistOpResult blacklistDel(String groupOpenid, List<String> memberOpenids) {
+        return groupAdminApi.blacklistDel(groupOpenid, memberOpenids);
+    }
+
+    /** @param groupOpenid 群 @return 禁言设置 */
+    public RestrictChatSetting restrictSetting(String groupOpenid) {
+        return groupAdminApi.getRestrictChatSetting(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @param cursor 游标 @param limit 条数 @return 申请页 */
+    public JoinRequestPage joinRequests(String groupOpenid, String cursor, Integer limit) {
+        return groupAdminApi.listJoinRequests(groupOpenid, cursor, limit);
+    }
+
+    /** @param groupOpenid 群 @return 申请迭代器 */
+    public Iterable<JoinRequestPage.JoinRequest> joinRequestPages(String groupOpenid) {
+        return groupAdminApi.joinRequestPages(groupOpenid, 100);
+    }
+
+    /** @param groupOpenid 群 @param memberOpenid 成员 @param joinRequestId 申请 id */
+    public void approveJoinRequest(String groupOpenid, String memberOpenid, String joinRequestId) {
+        groupAdminApi.approveJoinRequest(groupOpenid, memberOpenid, joinRequestId);
+    }
+
+    /** @param groupOpenid 群 @param memberOpenid 成员 @param joinRequestId 申请 id @param reason 拒绝原因 @param blacklist 是否拉黑 */
+    public void declineJoinRequest(String groupOpenid, String memberOpenid, String joinRequestId,
+                                   String reason, boolean blacklist) {
+        groupAdminApi.declineJoinRequest(groupOpenid, memberOpenid, joinRequestId, reason, blacklist);
+    }
+
+    /** @return 入群自动审批策略 API */
+    public JoinApprovalStrategyApi joinApproval() {
+        return approvalStrategyApi;
+    }
+
+    /** @param groupOpenid 群 @param messageId 消息 */
+    public void recall(String groupOpenid, String messageId) {
+        messageApi.recallGroup(groupOpenid, messageId);
+    }
+
+    /** @return 群管理 API */
     public GroupAdminApi api() {
         return groupAdminApi;
     }

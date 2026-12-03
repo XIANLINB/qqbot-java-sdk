@@ -90,6 +90,8 @@ public final class EventCatalog {
             new Descriptor(EventType.AUDIO_FINISH, "音频结束", Intents.AUDIO_ACTION),
             new Descriptor(EventType.AUDIO_ON_MIC, "上麦", Intents.AUDIO_ACTION),
             new Descriptor(EventType.AUDIO_OFF_MIC, "下麦", Intents.AUDIO_ACTION),
+            new Descriptor(EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER, "音视频成员进入", Intents.AUDIO_ACTION),
+            new Descriptor(EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT, "音视频成员离开", Intents.AUDIO_ACTION),
             // ---- 消息审核 ----
             new Descriptor(EventType.MESSAGE_AUDIT_PASS, "审核通过", Intents.MESSAGE_AUDIT),
             new Descriptor(EventType.MESSAGE_AUDIT_REJECT, "审核不通过", Intents.MESSAGE_AUDIT)

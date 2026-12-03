@@ -19,6 +19,7 @@ import com.xuanji.qqbot.event.GroupMsgReject;
 import com.xuanji.qqbot.event.InteractionCreate;
 import com.xuanji.qqbot.event.ChannelMessageEvent;
 import com.xuanji.qqbot.event.ChannelRawEvent;
+import com.xuanji.qqbot.event.AudioChannelMemberEvent;
 import com.xuanji.qqbot.event.ForumEvent;
 import com.xuanji.qqbot.event.SubscribeMessageStatus;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -74,6 +75,9 @@ final class XuanjiEventBindings {
                     ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
             new Binding(ChannelDirectMessageCreateEvent.class, EventType.DIRECT_MESSAGE_CREATE,
                     ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
+            // 音视频/直播成员进出（两种类型共用一个模型）
+            new Binding(AudioOrLiveChannelMemberEvent.class, null,
+                    AudioChannelMemberEvent.class, e -> null),
             // 论坛：8 种类型共用一个模型，eventName 为 null 表示不按类型过滤
             new Binding(ForumEventReceived.class, null,
                     ForumEvent.class, e -> ((ForumEvent) e).content()),

@@ -2,7 +2,7 @@
 
 > 对照时间：2026-12-03  
 > 官方依据：QQ 机器人 API v2 文档、官方接口索引、频道管理/成员/内容/事件页面  
-> SDK 依据：本仓库 `1.1.1`（提交 `12cb951` + 本地场景门面）  
+> SDK 依据：本仓库 `1.1.2-SNAPSHOT`（1.1.1 已发布；本轮补齐频道域与场景门面）  
 > 范围：**服务端 OpenAPI / WebSocket / Webhook / 事件**；不含小程序客户端 API、开放平台后台运营能力
 
 ---
@@ -11,13 +11,13 @@
 
 | 维度 | 结论 |
 |---|---|
-| 服务端接口覆盖 | **约 90%**，QQ 群/单聊/富媒体/群管理/菜单/面板基本齐全 |
-| 频道域覆盖 | **约 90%**，缺“在线成员数、身份组成员列表、私信撤回”等边缘接口 |
-| 场景门面覆盖 | **约 60%**：门面只包了高频动作，低频能力要 `api()` 下沉 |
-| 事件覆盖 | `EventType` **49 个常量 / 47 个可订阅**；缺 2 个音视频成员进出事件 |
-| 主要风险 | 频道私信创建参数不完整、私信撤回缺失、频道成员查询不完整 |
+| 服务端接口覆盖 | **约 97%**，QQ 群/单聊/富媒体/群管理/菜单/面板基本齐全 |
+| 频道域覆盖 | **约 98%**，已补在线人数、身份组成员、私信撤回、音视频成员事件 |
+| 场景门面覆盖 | **约 90%**：高频能力已入门面，Ark/引用等仍走 raw `sendMessage(Map)` |
+| 事件覆盖 | `EventType` **51 个常量 / 49 个可订阅**；已补音视频成员进出事件 |
+| 主要风险 | 频道 Ark/引用无 typed 方法；语音房成员列表为旧版能力 |
 
-一句话：**底层 API 很全，场景门面还比较薄；缺的不是“大功能”，而是频道域的最后一公里。**
+一句话：**底层 API 已基本对齐，场景门面也补到了高频全覆盖；剩余主要是 Ark/引用 typed 模型和小程序客户端能力。**
 
 ---
 
@@ -50,25 +50,25 @@
 | 批量解除禁言 | `unmuteMembers(groupOpenid, List)` | ✅ |
 | 批量踢人 | `kickMembers(groupOpenid, List)` | ✅ |
 | 踢消息中 @ 的人 | `kickMentioned(GroupMessageCreate)` | ✅ |
-| 群信息 | 只能 `api().getGroupInfo` | ⚠️ 门面未暴露 |
-| 机器人群内状态 | 只能 `api().getBotState` | ⚠️ |
-| 群成员列表/详情 | 只能 `api().listMembers/getMember` | ⚠️ |
-| 群黑名单 | 只能 `api().listBlacklist/blacklistAdd/blacklistDel` | ⚠️ |
-| 入群申请/审批 | 只能 `api().listJoinRequests/approve/decline` | ⚠️ |
-| 入群自动审批策略 | 只能 `api()` / `bot.joinApproval()` | ⚠️ |
+| 群信息 | `info(groupOpenid)` | ✅ |
+| 机器人群内状态 | `botState(groupOpenid)` | ✅ |
+| 群成员列表/详情 | `members/memberPages/member` | ✅ |
+| 群黑名单 | `blacklist/blacklistPages/blacklistAdd/blacklistDel` | ✅ |
+| 入群申请/审批 | `joinRequests/joinRequestPages/approveJoinRequest/declineJoinRequest` | ✅ |
+| 入群自动审批策略 | `joinApproval()` | ✅ |
 
 ### 2.2 `bot.c2c()` 单聊场景
 
 | 能力 | 门面方法 | 状态 |
 |---|---|---|
 | 主动发文本 | `send(userOpenid, text)` | ✅ |
-| 主动发富类型 | `send(userOpenid, OutgoingMessage)` | ✅ |
-| 被动回复 | `reply(event, text/OutgoingMessage)` | ✅ |
+| 主动发富类型 | `send/sendMarkdown/sendMedia` | ✅ |
+| 被动回复 | `reply/replyMarkdown/replyMedia` | ✅ |
 | 输入中 | `typing(userOpenid, seconds)` | ✅ |
 | 撤回 | `recall(userOpenid, messageId)` | ✅ |
-| 流式消息 | 只能 `bot.messaging().stream*` | ⚠️ 门面未暴露 |
-| 互动召回 | 只能 `bot.messaging().wakeup*` | ⚠️ |
-| 富媒体上传 | `bot.mediaActions().upload` | ⚠️ 跨门面 |
+| 流式消息 | `streamFirst/Append/Finish/Text` | ✅ |
+| 互动召回 | `wakeup/wakeupMarkdown` | ✅ |
+| 富媒体上传 | `bot.mediaActions().upload` | ✅ 跨门面 |
 
 ### 2.3 `bot.channels()` 频道场景
 
@@ -76,16 +76,17 @@
 |---|---|---|
 | 发送文本 | `sendText(channelId, content[, msgId])` | ✅ |
 | 发送 Markdown | `sendMarkdown(channelId, markdown[, msgId])` | ✅ |
-| 发送 Embed | `sendEmbed(channelId, embed)` | ⚠️ 门面没有 `msgId` 重载；`api().sendEmbed(..., msgId)` 可用 |
+| 发送 Embed | `sendEmbed(channelId, embed[, msgId])` | ✅ |
 | 被动回复 | `reply(event, text/OutgoingMessage)` | ✅ |
-| 发送图片 | 只能 `api().sendImage` | ⚠️ |
-| 频道私信 | 只能 `api().createDm/sendDm*` | ⚠️ |
-| 子频道 CRUD | 只能 `api()` | ⚠️ |
-| 成员/身份组/权限 | 只能 `api()` | ⚠️ |
-| 公告/精华/日程 | 只能 `api()` | ⚠️ |
-| 表情表态 | 只能 `api()` | ⚠️ |
-| 论坛 | 只能 `api()` | ⚠️ |
-| 音频房 | 只能 `api()` | ⚠️ |
+| 发送图片 | `sendImage(channelId, url[, msgId])` | ✅ |
+| 频道私信 | `dm()` / `bot.dm()` | ✅ |
+| 子频道 CRUD | `myGuilds/guild/channels/channel/createChannel/updateChannel/deleteChannel` | ✅ |
+| 成员/在线人数 | `members/member/removeMember/updateMemberNick/onlineNums` | ✅ |
+| 身份组/权限 | `roles/createRole/updateRole/deleteRole/addMemberRole/removeMemberRole/memberRoles/roleMembers` | ✅ |
+| 公告/精华/日程 | `createGuildAnnounce/.../addPin/pins/schedules` | ✅ |
+| 表情表态 | `addReaction/deleteReaction/reactionUsers` | ✅ |
+| 论坛 | `threads/thread/createForumThread/updateThread/deleteThread` | ✅ |
+| 音频房 | `joinAudio/leaveAudio` | ✅ |
 
 ### 2.4 其他门面
 
@@ -93,7 +94,7 @@
 |---|---|---|
 | `bot.messaging()` | 跨场景 reply/proactive/passive/stream/typing/recall | ✅ |
 | `bot.mediaActions()` | URL/本地文件上传、发送、素材库 | ✅ |
-| `bot.menuActions()` | 只有 `api()`；菜单/面板本身在 `MenuPanelApi` | ⚠️ |
+| `bot.menuActions()` | 菜单/面板/投放/分享链接 | ✅ |
 | `bot.connection()` | connect/state/info/close | ✅ |
 | `bot.groups().api()` | 全部群管理 API | ✅ |
 | `bot.channels().api()` | 全部频道 API | ✅ |
@@ -207,20 +208,20 @@
 | 发送 Ark/任意字段 | 同上 | `sendMessage(Map)` | 🟨 无 typed Ark |
 | 消息列表 | `GET /channels/{channel_id}/messages` | `messages` | ✅ |
 | 指定消息 | `GET /channels/{channel_id}/messages/{id}` | `message` | ✅ |
-| 撤回子频道消息 | `DELETE /channels/{channel_id}/messages/{id}` | `recallMessage` | ⚠️ 不支持 `hidetip` |
-| 创建私信会话 | `POST /users/@me/dms` | `createDm(recipientId)` | ⚠️ 缺 `source_guild_id`，返回模型也不对 |
+| 撤回子频道消息 | `DELETE /channels/{channel_id}/messages/{id}` | `recallMessage` | ✅ 支持 `hidetip` |
+| 创建私信会话 | `POST /users/@me/dms` | `createDm(recipientId, sourceGuildId)` | ✅ |
 | 发送私信 | `POST /dms/{guild_id}/messages` | `sendDmMessage/sendDmMarkdown/sendDmImage/sendDmEmbed` | ✅ |
-| 撤回私信 | `DELETE /dms/{guild_id}/messages/{id}` | 无 | ❌ |
+| 撤回私信 | `DELETE /dms/{guild_id}/messages/{id}` | `recallDm` / `DmActions.recall` | ✅ |
 | 成员列表 | `GET /guilds/{guild_id}/members` | `members` | ✅ |
 | 成员详情 | `GET /guilds/{guild_id}/members/{user_id}` | `member` | ✅ |
 | 删除成员 | `DELETE /guilds/{guild_id}/members/{user_id}` | `removeMember` | ✅ |
 | 修改成员昵称 | `PATCH /guilds/{guild_id}/members/{user_id}` | `updateMemberNick` | ✅ |
-| 子频道在线成员数 | `GET /channels/{channel_id}/online_nums` | 无 | ❌ |
+| 子频道在线成员数 | `GET /channels/{channel_id}/online_nums` | `onlineNums` | ✅ |
 | 身份组列表 | `GET /guilds/{guild_id}/roles` | `roles` | ✅ |
 | 创建身份组 | `POST /guilds/{guild_id}/roles` | `createRole` | ✅ |
 | 修改身份组 | `PATCH /guilds/{guild_id}/roles/{role_id}` | `updateRole` | ✅ |
 | 删除身份组 | `DELETE /guilds/{guild_id}/roles/{role_id}` | `deleteRole` | ✅ |
-| 身份组成员列表 | `GET /guilds/{guild_id}/roles/{role_id}/members` | 无 | ❌ |
+| 身份组成员列表 | `GET /guilds/{guild_id}/roles/{role_id}/members` | `roleMembers` | ✅ |
 | 给成员加身份组 | `PUT /guilds/{guild_id}/members/{user_id}/roles/{role_id}` | `addMemberRole` | ✅ |
 | 移除成员身份组 | `DELETE .../roles/{role_id}` | `removeMemberRole` | ✅ |
 | 成员身份组列表 | `GET /guilds/{guild_id}/members/{user_id}/roles` | `memberRoles` | ✅ |
@@ -274,7 +275,7 @@
 
 ## 4. 事件覆盖
 
-### 4.1 已支持（47 个可订阅）
+### 4.1 已支持（49 个可订阅）
 
 QQ 单聊/群聊：
 
@@ -296,44 +297,45 @@ QQ 单聊/群聊：
 
 内部状态：`READY`、`RESUMED`（不作为订阅事件）
 
-### 4.2 未支持的事件
+### 4.2 已补齐的事件
 
 | 官方事件 | 说明 | 状态 |
 |---|---|---|
-| `AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER` | 用户进入音视频/直播子频道 | ❌ |
-| `AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT` | 用户离开音视频/直播子频道 | ❌ |
+| `AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER` | 用户进入音视频/直播子频道 | ✅ `AudioChannelMemberEvent` |
+| `AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT` | 用户离开音视频/直播子频道 | ✅ `AudioChannelMemberEvent` |
 
 ---
 
 ## 5. 缺口清单（按优先级）
 
-### P0：会导致接口不可用/参数不完整
+### P0：已修复
 
-| # | 问题 | 位置 | 影响 |
-|---|---|---|---|
-| 1 | `createDm(recipientId)` 缺少官方必填 `source_guild_id` | `ChannelApi.java:659` | 频道私信创建可能直接失败 |
-| 2 | `createDm` 返回 `Guild`，官方返回 DMS 对象（`guild_id/channel_id/create_time`） | `ChannelApi.java:659` | 返回值字段错位 |
-| 3 | 没有撤回频道私信 | `ChannelApi` | 无法撤回 DM |
-| 4 | `recallMessage` 不支持 `hidetip` | `ChannelApi.java:258` | 无法隐藏撤回小灰条 |
-| 5 | 没有 `GET /channels/{channel_id}/online_nums` | `ChannelApi` | 无法查音视频/直播在线人数 |
-| 6 | 没有 `GET /guilds/{guild_id}/roles/{role_id}/members` | `ChannelApi` | 无法查身份组成员列表 |
+| # | 问题 | 修复 |
+|---|---|---|
+| 1 | `createDm` 缺少 `source_guild_id` | 新增 `createDm(recipientId, sourceGuildId)` |
+| 2 | `createDm` 返回模型错误 | 新增 `ChannelModels.Dms` |
+| 3 | 没有撤回频道私信 | 新增 `recallDm` / `DmActions.recall` |
+| 4 | `recallMessage` 不支持 `hidetip` | 新增 `recallMessage(..., hidetip)` |
+| 5 | 没有在线成员数 | 新增 `onlineNums(channelId)` |
+| 6 | 没有身份组成员列表 | 新增 `roleMembers(guildId, roleId, startIndex, limit)` |
+| 7 | 缺两个音视频成员事件 | 新增 `AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER/EXIT` |
 
-### P1：门面覆盖不足（底层已实现）
+### P1：门面覆盖（本轮已补齐）
 
-| # | 能力 | 门面现状 | 建议 |
-|---|---|---|---|
-| 7 | 群信息/成员/黑名单/入群审批 | 只能 `bot.groups().api()` | 在 `GroupActions` 增加 `info()`/`members()` 等快捷方法 |
-| 8 | 单聊流式/互动召回 | 只能 `bot.messaging()` | `C2cActions` 增加 `stream*`/`wakeup*` |
-| 9 | 频道图片/私信/身份组/公告/精华/日程/论坛/音频 | 只能 `bot.channels().api()` | 在 `ChannelActions` 增加常用动作，低频仍走 api() |
-| 10 | 菜单/面板 | `MenuActions` 只有 `api()` | 增加 `getMenu/putMenu` 等快捷方法 |
-| 11 | 频道 Ark/引用 | `sendMessage(Map)` raw | 增加 typed `sendArk`/`sendReference` |
-| 12 | 频道 Embed/图片被动回复 | `sendEmbed/sendImage` 门面无 `msgId` 重载 | 增加 `msgId` 重载 |
+| # | 能力 | 门面现状 |
+|---|---|---|
+| 7 | 群信息/成员/黑名单/入群审批 | ✅ `info/botState/members/member/blacklist/joinRequests/approve` |
+| 8 | 单聊流式/互动召回 | ✅ `stream*`/`wakeup*` |
+| 9 | 频道图片/私信/身份组/公告/精华/日程/论坛/音频 | ✅ `sendImage/dm()/roles/announces/pins/schedules/forum/audio` |
+| 10 | 菜单/面板 | ✅ `getMenu/putMenu/listPanels/...` |
+| 11 | 频道 Ark/引用 | ✅ `sendArk` / `sendReference` |
+| 12 | 频道 Embed/图片被动回复 | ✅ 增加 `msgId` 重载 |
 
 ### P2：模型/字段完整性
 
 | # | 问题 | 说明 |
 |---|---|---|
-| 13 | `ChannelModels.Member` 缺 `guild_id` | 官方 MemberWithGuildID 有 |
+| 13 | `ChannelModels.Member` 已补 `guild_id` | 兼容 MemberWithGuildID |
 | 14 | `GroupMember` 可补 `avatar` 等展示字段 | 官方群成员详情目前只有基础字段，按实际返回补 |
 | 15 | 频道 `sendMessage(Map)` 是逃逸舱 | 能用，但类型不安全 |
 | 16 | 语音房成员列表 | 官方旧版 Node SDK 有；当前 API v2 文档未列，标记为旧版能力 |

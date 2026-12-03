@@ -213,6 +213,16 @@ public final class Events {
     }
 
     /**
+     * 类型安全快捷订阅：音视频/直播成员进出。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onAudioChannelMember(Consumer<AudioChannelMemberEvent> handler) {
+        return on(AudioChannelMemberEvent.class, handler);
+    }
+
+    /**
      * 订阅所有已解析事件。
      *
      * @param handler 回调
@@ -653,6 +663,9 @@ public final class Events {
                 EventType.FORUM_THREAD_DELETE, EventType.FORUM_POST_CREATE,
                 EventType.FORUM_POST_DELETE, EventType.FORUM_REPLY_CREATE,
                 EventType.FORUM_REPLY_DELETE, EventType.FORUM_PUBLISH_AUDIT_RESULT);
+        registerAll((t, d, id) -> audioChannelMember(d, id, t),
+                EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER,
+                EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT);
         registerAll((t, d, id) -> channelRawEvent(d, id, t),
                 EventType.GUILD_CREATE, EventType.GUILD_UPDATE, EventType.GUILD_DELETE,
                 EventType.CHANNEL_CREATE, EventType.CHANNEL_UPDATE, EventType.CHANNEL_DELETE,
@@ -715,8 +728,13 @@ public final class Events {
      * @param type       事件类型
      * @return 事件
      */
-    private static Event channelMessage(JsonNode d, String envelopeId, String type) {
-        return new ChannelMessageEvent(type, envelopeId,
+    private static Event audioChannelMember(JsonNode d, String envelopeId, String type) {
+        Integer channelType = d.hasNonNull("channel_type") ? d.get("channel_type").asInt() : null;
+        return new AudioChannelMemberEvent(type, envelopeId, text(d, "guild_id"),
+                text(d, "channel_id"), channelType, text(d, "user_id"));
+    }
+
+    private static Event channelMessage(JsonNode d, String envelopeId, String type) {        return new ChannelMessageEvent(type, envelopeId,
                 text(d, "id"), text(d, "channel_id"), text(d, "guild_id"), text(d, "content"),
                 Json.mapper().convertValue(d.get("author"), com.xuanji.qqbot.model.message.User.class),
                 text(d, "timestamp"),

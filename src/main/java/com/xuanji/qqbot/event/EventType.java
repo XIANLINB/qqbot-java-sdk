@@ -113,6 +113,10 @@ public final class EventType {
     public static final String AUDIO_ON_MIC = "AUDIO_ON_MIC";
     /** 下麦 */
     public static final String AUDIO_OFF_MIC = "AUDIO_OFF_MIC";
+    /** 进入音视频/直播子频道 */
+    public static final String AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER = "AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER";
+    /** 离开音视频/直播子频道 */
+    public static final String AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT = "AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT";
 
     // ---- 消息审核（MESSAGE_AUDIT 1<<27）----
     /** 审核通过 */

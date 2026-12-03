@@ -2,6 +2,39 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.1.2 — 未发布
+
+围绕「频道域补齐 + 场景门面全面对齐」：
+
+### 修复
+
+- `ChannelApi.createDm` 增加官方必填 `source_guild_id`，返回 `Dms` 对象；
+  旧 `createDm(recipientId)` 标记 `@Deprecated`。
+- 新增 `recallDm`，支持 `hidetip`。
+- `recallMessage` 增加 `hidetip` 重载。
+- 新增 `onlineNums(channelId)`（`/channels/{id}/online_nums`）。
+- 新增 `roleMembers(guildId, roleId, startIndex, limit)`（身份组成员列表）。
+- 新增 `AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER/EXIT` 事件与 `AudioChannelMemberEvent`。
+
+### 场景门面
+
+- `bot.groups()`：补齐 info/botState/members/member/blacklist/restrict/join request/approval/
+  join approval strategy/recall/sendMarkdown/sendMedia/replyMarkdown/replyMedia。
+- `bot.c2c()`：补齐 stream/wakeup/sendMarkdown/sendMedia/replyMarkdown/replyMedia。
+- `bot.channels()`：补齐频道/子频道 CRUD、成员/在线人数、身份组/身份组成员、权限、禁言、公告、
+  精华、表态、日程、论坛、音频、API 权限、`hidetip` 撤回、图片/Embed 被动重载。
+- 新增 `bot.dm()` / `bot.channels().dm()`：频道私信创建、文本/Markdown/图片/Embed、撤回。
+- `bot.menuActions()`：补齐菜单/面板/投放/分享链接快捷方法。
+
+### 事件
+
+- 事件目录增至 **51 个描述符（49 可订阅）**。
+- Spring 新增 `@AudioOrLiveChannelMemberEvent`。
+
+### 测试
+
+- 测试增至 **250 个**，新增频道私信、hidetip、在线人数、身份组成员、音视频成员事件用例。
+
 ## 1.1.1 — 2026-12-03
 
 围绕「安全边界、断线恢复、Spring 装配、发布工程」做的归档加固。默认行为有三处变化：
