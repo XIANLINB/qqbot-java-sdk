@@ -386,6 +386,7 @@ Markdown / 文本内可嵌入：
 | `@SubscribeMessageStatusEvent` | 订阅消息授权变更 |
 | `@InteractionCreateEvent` | 按钮等互动回调 |
 | `@AnyEvent` | 接收全部事件，自行按 `event.type()` 细分 |
+| `@XuanjiListener("事件名")` | 旧版事件名绑定（仍可用；新代码建议用上面的具体注解） |
 | `@Command` | 内容过滤与 @ 语义：`type`（PREFIX/SUFFIX/EXACT/REGEX）、`at`（REQUIRED/ANY/NOT） |
 | `@Order` | 插件类 / 监听方法执行顺序，值小的先触发 |
 

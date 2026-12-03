@@ -46,6 +46,11 @@ public record QqBotOptions(
         if (shard == null) {
             shard = new int[]{0, 1};
         }
+        // record 的数组字段是可变引用：构造时拷贝，避免调用方后续修改影响内部配置。
+        shard = shard.clone();
+        if (shard.length != 2 || shard[0] < 0 || shard[1] <= 0 || shard[0] >= shard[1]) {
+            throw new IllegalArgumentException("shard 必须是 [index, num]，且 0 <= index < num");
+        }
     }
 
     /**

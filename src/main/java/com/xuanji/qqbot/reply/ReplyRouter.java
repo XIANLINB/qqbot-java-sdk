@@ -140,6 +140,7 @@ public final class ReplyRouter {
     }
 
     private static MessageIdResult id(com.xuanji.qqbot.model.channel.ChannelModels.ChannelMessage sent) {
-        return new MessageIdResult(sent == null ? null : sent.id(), null, null);
+        return new MessageIdResult(sent == null ? null : sent.id(),
+                sent == null ? null : sent.timestamp(), null);
     }
 }
