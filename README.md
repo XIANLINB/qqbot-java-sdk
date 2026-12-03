@@ -7,6 +7,8 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Java](https://img.shields.io/badge/Java-17%2B-orange.svg)](https://adoptium.net/)
 
+[API 文档](https://xianlinb.github.io/qqbot-java-sdk/) · [Releases](https://github.com/XIANLINB/qqbot-java-sdk/releases)
+
 **让 Java 开发者在 10 分钟内接上 QQ 官方机器人** — 轻量、中文排错、断线自愈
 
 `Java 17+` · `Spring Boot 3.x / 4.x` · `纯 Java 也能用` · `MIT`
@@ -80,7 +82,7 @@ public static void main(String[] args) {
 </dependency>
 ```
 
-> 1.1.1 尚未同步到 Central 时，先在本仓库执行 `.\mvnw.cmd -DskipTests install`，本地工程即可解析。
+> 1.1.1 已发布到 Maven Central；直接使用上面的依赖即可。
 
 ## 快速开始
 
