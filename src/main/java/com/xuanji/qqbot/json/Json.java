@@ -26,10 +26,20 @@ public final class Json {
     }
 
     /**
+     * 共享 ObjectMapper。请勿在运行时修改其配置（会影响全局解析）；
+     * 需要自定义时用 {@link #copyMapper()}。
+     *
      * @return 全局 ObjectMapper 单例
      */
     public static ObjectMapper mapper() {
         return MAPPER;
+    }
+
+    /**
+     * @return 一份可安全修改的独立 mapper（copy）
+     */
+    public static ObjectMapper copyMapper() {
+        return MAPPER.copy();
     }
 
     /**

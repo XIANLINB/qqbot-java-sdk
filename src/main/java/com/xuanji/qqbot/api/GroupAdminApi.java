@@ -67,6 +67,17 @@ public final class GroupAdminApi {
     }
 
     /**
+     * 强类型入口：群成员分页。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param cursor      游标
+     * @return 成员页
+     */
+    public GroupMemberPage listMembers(com.xuanji.qqbot.model.id.GroupOpenid groupOpenid, String cursor) {
+        return listMembers(Objects.requireNonNull(groupOpenid, "groupOpenid").value(), cursor);
+    }
+
+    /**
      * 自动翻页遍历群成员，调用方无需关心 cursor。
      *
      * @param groupOpenid 群 OpenID
@@ -194,6 +205,16 @@ public final class GroupAdminApi {
     public GroupInfo getGroupInfo(String groupOpenid) {
         require(groupOpenid, "groupOpenid");
         return api.get("/v2/groups/" + enc(groupOpenid) + "/info", GroupInfo.class);
+    }
+
+    /**
+     * 强类型入口：获取群信息。
+     *
+     * @param groupOpenid 群 OpenID
+     * @return 群信息
+     */
+    public GroupInfo getGroupInfo(com.xuanji.qqbot.model.id.GroupOpenid groupOpenid) {
+        return getGroupInfo(Objects.requireNonNull(groupOpenid, "groupOpenid").value());
     }
 
     /**

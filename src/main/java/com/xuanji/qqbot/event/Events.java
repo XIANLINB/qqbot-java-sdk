@@ -597,10 +597,10 @@ public final class Events {
                         Json.mapper().treeToValue(d, GroupMsgReject.class), envelopeId, type);
                 case EventType.GROUP_MSG_RECEIVE -> withEnvelope(
                         Json.mapper().treeToValue(d, GroupMsgReceive.class), envelopeId, type);
-                case EventType.GROUP_MEMBER_ADD -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupMemberAdd.class), envelopeId, type);
-                case EventType.GROUP_MEMBER_REMOVE -> withEnvelope(
-                        Json.mapper().treeToValue(d, GroupMemberRemove.class), envelopeId, type);
+                case EventType.GROUP_MEMBER_ADD ->
+                        com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toAdd(envelopeId);
+                case EventType.GROUP_MEMBER_REMOVE ->
+                        com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toRemove(envelopeId);
                 case EventType.GROUP_JOIN_REQUEST -> withEnvelope(
                         Json.mapper().treeToValue(d, GroupJoinRequest.class), envelopeId, type);
                 case EventType.SUBSCRIBE_MESSAGE_STATUS -> withEnvelope(

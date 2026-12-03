@@ -9,9 +9,11 @@ import com.xuanji.qqbot.model.message.ArkMsg;
 import com.xuanji.qqbot.model.message.ImageTextCard;
 import com.xuanji.qqbot.model.message.InputNotify;
 import com.xuanji.qqbot.model.message.MessageIdResult;
+import com.xuanji.qqbot.model.message.MsgSeqAllocator;
 import com.xuanji.qqbot.model.message.MsgType;
 import com.xuanji.qqbot.model.message.OutgoingMessage;
 import com.xuanji.qqbot.model.message.PostMessage;
+import com.xuanji.qqbot.model.message.ReplyTarget;
 import com.xuanji.qqbot.model.message.StreamMessage;
 import com.xuanji.qqbot.model.message.StreamMessageResult;
 import com.xuanji.qqbot.reply.ReplyRouter;
@@ -26,16 +28,20 @@ public final class Messaging {
     private final Bot bot;
     private final ReplyRouter replyRouter;
     private final MessageApi messageApi;
+    private final MsgSeqAllocator seqAllocator;
 
     /**
      * @param bot         所属机器人
      * @param replyRouter 被动回复路由器
      * @param messageApi  群/单聊消息 API
+     * @param seqAllocator 被动回复 msg_seq 分配器
      */
-    public Messaging(Bot bot, ReplyRouter replyRouter, MessageApi messageApi) {
+    public Messaging(Bot bot, ReplyRouter replyRouter, MessageApi messageApi,
+                     MsgSeqAllocator seqAllocator) {
         this.bot = bot;
         this.replyRouter = replyRouter;
         this.messageApi = messageApi;
+        this.seqAllocator = seqAllocator;
     }
 
     /**
@@ -282,7 +288,74 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult passiveGroup(String groupOpenid, String msgId, String content, int msgSeq) {
-        return bot.passiveMsgGroup(groupOpenid, msgId, content, msgSeq);
+        return messageApi.postGroup(groupOpenid, PostMessage.text(content).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       原消息 id
+     * @param markdown    Markdown
+     * @param msgSeq      序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupMarkdown(String groupOpenid, String msgId, String markdown, int msgSeq) {
+        return messageApi.postGroup(groupOpenid, PostMessage.markdown(markdown).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       原消息 id
+     * @param markdown    Markdown
+     * @param keyboard    键盘
+     * @param msgSeq      序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupMarkdown(String groupOpenid, String msgId, String markdown,
+                                                Keyboard keyboard, int msgSeq) {
+        return messageApi.postGroup(groupOpenid,
+                PostMessage.markdownWithKeyboard(markdown, keyboard).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       原消息 id
+     * @param ark         Ark
+     * @param msgSeq      序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupArk(String groupOpenid, String msgId, ArkMsg ark, int msgSeq) {
+        return messageApi.postGroup(groupOpenid, PostMessage.ark(ark).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       原消息 id
+     * @param card        图文卡片
+     * @param msgSeq      序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupCard(String groupOpenid, String msgId, ImageTextCard card, int msgSeq) {
+        return messageApi.postGroup(groupOpenid, PostMessage.card(card).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       原消息 id
+     * @param msgSeq      序号
+     * @param fileInfo    富媒体 file_info
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupMedia(String groupOpenid, String msgId, int msgSeq, String fileInfo) {
+        return messageApi.postGroup(groupOpenid, PostMessage.media(fileInfo).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param body        已带 msg_id/event_id 的消息体
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroup(String groupOpenid, PostMessage body) {
+        return messageApi.postGroup(groupOpenid, body);
     }
 
     /**
@@ -293,7 +366,157 @@ public final class Messaging {
      * @return 发送结果
      */
     public MessageIdResult passiveC2c(String userOpenid, String msgId, String content, int msgSeq) {
-        return bot.passiveMsgC2c(userOpenid, msgId, content, msgSeq);
+        return messageApi.postC2c(userOpenid, PostMessage.text(content).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param msgId      原消息 id
+     * @param markdown   Markdown
+     * @param msgSeq     序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2cMarkdown(String userOpenid, String msgId, String markdown, int msgSeq) {
+        return messageApi.postC2c(userOpenid, PostMessage.markdown(markdown).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param msgId      原消息 id
+     * @param markdown   Markdown
+     * @param keyboard   键盘
+     * @param msgSeq     序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2cMarkdown(String userOpenid, String msgId, String markdown,
+                                              Keyboard keyboard, int msgSeq) {
+        return messageApi.postC2c(userOpenid,
+                PostMessage.markdownWithKeyboard(markdown, keyboard).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param msgId      原消息 id
+     * @param ark        Ark
+     * @param msgSeq     序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2cArk(String userOpenid, String msgId, ArkMsg ark, int msgSeq) {
+        return messageApi.postC2c(userOpenid, PostMessage.ark(ark).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param msgId      原消息 id
+     * @param card       图文卡片
+     * @param msgSeq     序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2cCard(String userOpenid, String msgId, ImageTextCard card, int msgSeq) {
+        return messageApi.postC2c(userOpenid, PostMessage.card(card).reply(msgId, msgSeq));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param body       已带 msg_id/event_id 的消息体
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2c(String userOpenid, PostMessage body) {
+        return messageApi.postC2c(userOpenid, body);
+    }
+
+    /**
+     * @param userOpenid 发送者 OpenID
+     * @param groupMsgId 群消息 id
+     * @param content    文本
+     * @return 发送结果
+     */
+    public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, String content) {
+        return replyC2cToGroupSender(userOpenid, groupMsgId, PostMessage.text(content));
+    }
+
+    /**
+     * @param userOpenid 发送者 OpenID
+     * @param groupMsgId 群消息 id
+     * @param body       消息体
+     * @return 发送结果
+     */
+    public MessageIdResult replyC2cToGroupSender(String userOpenid, String groupMsgId, PostMessage body) {
+        if (userOpenid == null || userOpenid.isBlank()) {
+            throw new IllegalArgumentException("userOpenid 不能为空");
+        }
+        if (groupMsgId == null || groupMsgId.isBlank()) {
+            throw new IllegalArgumentException("groupMsgId 不能为空");
+        }
+        java.util.Objects.requireNonNull(body, "body");
+        return messageApi.postC2c(userOpenid, body.reply(groupMsgId, seqAllocator.next(groupMsgId)));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param eventId     事件信封 id
+     * @param content     文本
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupByEvent(String groupOpenid, String eventId, String content) {
+        return messageApi.postGroup(groupOpenid, PostMessage.text(content).replyByEvent(eventId));
+    }
+
+    /**
+     * @param userOpenid 用户 OpenID
+     * @param eventId    事件信封 id
+     * @param content    文本
+     * @return 发送结果
+     */
+    public MessageIdResult passiveC2cByEvent(String userOpenid, String eventId, String content) {
+        return messageApi.postC2c(userOpenid, PostMessage.text(content).replyByEvent(eventId));
+    }
+
+    /**
+     * @param groupOpenid 群 OpenID
+     * @param msgId       消息 id，可 null
+     * @param eventId     事件信封 id，可 null
+     * @param content     文本
+     * @param msgSeq      序号
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupAuto(String groupOpenid, String msgId, String eventId,
+                                            String content, int msgSeq) {
+        PostMessage body = PostMessage.text(content);
+        if (msgId != null && !msgId.isBlank()) {
+            body = body.reply(msgId, msgSeq);
+        } else if (eventId != null && !eventId.isBlank()) {
+            body = body.replyByEvent(eventId);
+        }
+        return messageApi.postGroup(groupOpenid, body);
+    }
+
+    /**
+     * @param groupOpenid  群 OpenID
+     * @param replyMsgId   被回复消息 id
+     * @param msgSeq       序号
+     * @param content      文本
+     * @param referenceIdx 引用索引
+     * @return 发送结果
+     */
+    public MessageIdResult passiveGroupWithReference(String groupOpenid, String replyMsgId, int msgSeq,
+                                                     String content, String referenceIdx) {
+        return messageApi.postGroup(groupOpenid,
+                PostMessage.text(content).reply(replyMsgId, msgSeq).withReference(referenceIdx));
+    }
+
+    /**
+     * @param scope  场景
+     * @param openid OpenID
+     * @param body   消息体
+     * @param target 回复目标
+     * @return 发送结果
+     */
+    public MessageIdResult send(Scope scope, String openid, PostMessage body, ReplyTarget target) {
+        PostMessage msg = target == null ? body : target.apply(body);
+        return scope == Scope.GROUP
+                ? messageApi.postGroup(openid, msg)
+                : messageApi.postC2c(openid, msg);
     }
 
     /**

@@ -1,27 +1,40 @@
 package com.xuanji.qqbot.facade;
 
 import com.xuanji.qqbot.Bot;
+import com.xuanji.qqbot.api.MediaApi;
 import com.xuanji.qqbot.api.MediaLibraryApi;
+import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.event.Event;
 import com.xuanji.qqbot.model.media.FileInfo;
 import com.xuanji.qqbot.model.media.FileType;
 import com.xuanji.qqbot.model.media.Scope;
 import com.xuanji.qqbot.model.message.MessageIdResult;
+import com.xuanji.qqbot.model.message.PostMessage;
 import com.xuanji.qqbot.model.message.ReplyTarget;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
 /**
  * 富媒体能力门面：上传、发送、素材库。
  */
 public final class MediaActions {
     private final Bot bot;
+    private final MediaApi mediaApi;
+    private final MessageApi messageApi;
+    private final MediaLibraryApi libraryApi;
 
     /**
-     * @param bot 所属机器人
+     * @param bot        所属机器人
+     * @param mediaApi   富媒体上传 API
+     * @param messageApi 消息发送 API
+     * @param libraryApi 素材库 API
      */
-    public MediaActions(Bot bot) {
+    public MediaActions(Bot bot, MediaApi mediaApi, MessageApi messageApi, MediaLibraryApi libraryApi) {
         this.bot = bot;
+        this.mediaApi = mediaApi;
+        this.messageApi = messageApi;
+        this.libraryApi = libraryApi;
     }
 
     /**
@@ -31,7 +44,7 @@ public final class MediaActions {
      * @return 上传结果
      */
     public FileInfo uploadGroupUrl(String groupOpenid, FileType fileType, String url) {
-        return bot.uploadGroupMediaUrl(groupOpenid, fileType, url);
+        return mediaApi.uploadUrl(Scope.GROUP, groupOpenid, fileType, url);
     }
 
     /**
@@ -41,7 +54,7 @@ public final class MediaActions {
      * @return 上传结果
      */
     public FileInfo uploadC2cUrl(String userOpenid, FileType fileType, String url) {
-        return bot.uploadC2cMediaUrl(userOpenid, fileType, url);
+        return mediaApi.uploadUrl(Scope.C2C, userOpenid, fileType, url);
     }
 
     /**
@@ -52,7 +65,7 @@ public final class MediaActions {
      * @return 上传结果
      */
     public FileInfo upload(Scope scope, String openid, FileType fileType, Path file) {
-        return bot.uploadMedia(scope, openid, fileType, file);
+        return mediaApi.uploadFile(scope, openid, fileType, file);
     }
 
     /**
@@ -63,7 +76,13 @@ public final class MediaActions {
      * @return 发送结果
      */
     public MessageIdResult send(Scope scope, String openid, String fileInfo, ReplyTarget target) {
-        return bot.sendMedia(scope, openid, fileInfo, target);
+        PostMessage body = PostMessage.media(fileInfo);
+        if (target != null) {
+            body = target.apply(body);
+        }
+        return scope == Scope.GROUP
+                ? messageApi.postGroup(openid, body)
+                : messageApi.postC2c(openid, body);
     }
 
     /**
@@ -79,6 +98,6 @@ public final class MediaActions {
      * @return 素材管理 API
      */
     public MediaLibraryApi library() {
-        return bot.mediaLibrary();
+        return Objects.requireNonNull(libraryApi);
     }
 }

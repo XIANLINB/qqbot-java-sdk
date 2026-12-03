@@ -54,6 +54,17 @@ public final class MessageApi {
     }
 
     /**
+     * 强类型入口：单聊发送。
+     *
+     * @param userOpenid 用户 OpenID
+     * @param message    消息体
+     * @return 发送结果
+     */
+    public MessageIdResult postC2c(com.xuanji.qqbot.model.id.UserOpenid userOpenid, PostMessage message) {
+        return postC2c(Objects.requireNonNull(userOpenid, "userOpenid").value(), message);
+    }
+
+    /**
      * 发送单聊纯文本（msg_type=0）。
      *
      * @param userOpenid 用户 OpenID
@@ -164,6 +175,17 @@ public final class MessageApi {
         requireId(groupOpenid, "groupOpenid");
         Objects.requireNonNull(message, "message");
         return api.post("/v2/groups/" + encode(groupOpenid) + "/messages", message, MessageIdResult.class);
+    }
+
+    /**
+     * 强类型入口：群聊发送。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param message     消息体
+     * @return 发送结果
+     */
+    public MessageIdResult postGroup(com.xuanji.qqbot.model.id.GroupOpenid groupOpenid, PostMessage message) {
+        return postGroup(Objects.requireNonNull(groupOpenid, "groupOpenid").value(), message);
     }
 
     /**

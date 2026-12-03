@@ -8,6 +8,7 @@ import com.xuanji.qqbot.model.channel.ChannelModels;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 频道域 API（api-v2 channel 体系：频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频）。
@@ -123,6 +124,19 @@ public final class ChannelApi {
      */
     public ChannelModels.ChannelMessage sendText(String channelId, String content, String msgId) {
         return sendMessage(channelId, map("content", content, "msg_id", msgId));
+    }
+
+    /**
+     * 强类型入口：发送子频道文本。
+     *
+     * @param channelId 子频道 ID
+     * @param content   文本
+     * @param msgId     被动消息 ID，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendText(com.xuanji.qqbot.model.id.ChannelId channelId,
+                                                  String content, String msgId) {
+        return sendText(Objects.requireNonNull(channelId, "channelId").value(), content, msgId);
     }
 
     /**

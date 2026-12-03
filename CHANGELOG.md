@@ -91,8 +91,11 @@
 - **消息事件防腐层试点**：群/单聊三类消息先解析到内部 `MessagePayload`，再映射为公共事件 record；
   平台字段变化只改内部模型与映射，不再直接冲击公共 API。
 - **扩展点**：`DedupStore`（跨实例事件去重）、`MsgSeqStore`（跨实例 msg_seq）、
-  `Page` / `PageIterator`（统一分页）、`model.id` 强类型 ID。
-- **能力门面继续下沉**：回复、主动消息、流式、输入中已迁移到 `Messaging`，`Bot` 保留兼容委托。
+  `Page` / `PageIterator`（统一分页，已接线群成员/黑名单/入群申请）、`model.id` 强类型 ID。
+- **能力门面继续下沉**：回复、被动/主动消息、流式、输入中、富媒体已迁移到 `Messaging` / `MediaActions`，
+  `Bot` 保留兼容委托。
+- **消息/成员域防腐层**：群/单聊消息与群成员事件先解析到内部 payload，再映射公共 record。
+- `Json.copyMapper()`：需要自定义 Jackson 时不再修改全局 mapper。
 - **CI**：Spring Boot 兼容矩阵 `3.5.0 / 4.0.10`；本轮修复 mvnw 执行位、GPG 误签名与 Boot 4 编译问题。
 
 ### 测试与文档

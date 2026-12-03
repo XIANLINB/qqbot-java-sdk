@@ -150,12 +150,15 @@ public class Bot implements AutoCloseable {
         this.replyRouter = new com.xuanji.qqbot.reply.ReplyRouter(messageApi, channelApi, seqAllocator);
         this.runtime = new com.xuanji.qqbot.runtime.BotRuntime(options, gatewayApi, tokenSource, events,
                 this.logConfig);
-        this.messaging = new com.xuanji.qqbot.facade.Messaging(this, replyRouter, messageApi);
-        this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(this);
+        this.messaging = new com.xuanji.qqbot.facade.Messaging(
+                this, replyRouter, messageApi, seqAllocator);
+        this.mediaActions = new com.xuanji.qqbot.facade.MediaActions(
+                this, mediaApi, messageApi, mediaLibraryApi);
         this.groupActions = new com.xuanji.qqbot.facade.GroupActions(this);
         this.channelActions = new com.xuanji.qqbot.facade.ChannelActions(this);
         this.menuActions = new com.xuanji.qqbot.facade.MenuActions(this);
-        this.connectionActions = new com.xuanji.qqbot.facade.ConnectionActions(this);
+        this.connectionActions = new com.xuanji.qqbot.facade.ConnectionActions(
+                this, runtime, subscriptions);
     }
 
     /**
@@ -664,7 +667,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgGroup(String groupOpenid, String msgId, String content, int msgSeq) {
-        return messageApi.postGroup(groupOpenid, PostMessage.text(content).reply(msgId, msgSeq));
+        return messaging.passiveGroup(groupOpenid, msgId, content, msgSeq);
     }
 
     /**
@@ -677,7 +680,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgGroupMarkdown(String groupOpenid, String msgId, String markdown, int msgSeq) {
-        return messageApi.postGroup(groupOpenid, PostMessage.markdown(markdown).reply(msgId, msgSeq));
+        return messaging.passiveGroupMarkdown(groupOpenid, msgId, markdown, msgSeq);
     }
 
     /**
@@ -692,8 +695,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgGroupMarkdown(String groupOpenid, String msgId, String markdown,
                                                    com.xuanji.qqbot.model.keyboard.Keyboard keyboard, int msgSeq) {
-        return messageApi.postGroup(groupOpenid,
-                PostMessage.markdownWithKeyboard(markdown, keyboard).reply(msgId, msgSeq));
+        return messaging.passiveGroupMarkdown(groupOpenid, msgId, markdown, keyboard, msgSeq);
     }
 
     /**
@@ -707,7 +709,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgGroupArk(String groupOpenid, String msgId,
                                               com.xuanji.qqbot.model.message.ArkMsg ark, int msgSeq) {
-        return messageApi.postGroup(groupOpenid, PostMessage.ark(ark).reply(msgId, msgSeq));
+        return messaging.passiveGroupArk(groupOpenid, msgId, ark, msgSeq);
     }
 
     /**
@@ -721,7 +723,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgGroupCard(String groupOpenid, String msgId,
                                                com.xuanji.qqbot.model.message.ImageTextCard card, int msgSeq) {
-        return messageApi.postGroup(groupOpenid, PostMessage.card(card).reply(msgId, msgSeq));
+        return messaging.passiveGroupCard(groupOpenid, msgId, card, msgSeq);
     }
 
     /**
@@ -734,7 +736,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgC2c(String userOpenid, String msgId, String content, int msgSeq) {
-        return messageApi.postC2c(userOpenid, PostMessage.text(content).reply(msgId, msgSeq));
+        return messaging.passiveC2c(userOpenid, msgId, content, msgSeq);
     }
 
     /**
@@ -747,7 +749,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgC2cMarkdown(String userOpenid, String msgId, String markdown, int msgSeq) {
-        return messageApi.postC2c(userOpenid, PostMessage.markdown(markdown).reply(msgId, msgSeq));
+        return messaging.passiveC2cMarkdown(userOpenid, msgId, markdown, msgSeq);
     }
 
     /**
@@ -762,8 +764,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgC2cMarkdown(String userOpenid, String msgId, String markdown,
                                                  com.xuanji.qqbot.model.keyboard.Keyboard keyboard, int msgSeq) {
-        return messageApi.postC2c(userOpenid,
-                PostMessage.markdownWithKeyboard(markdown, keyboard).reply(msgId, msgSeq));
+        return messaging.passiveC2cMarkdown(userOpenid, msgId, markdown, keyboard, msgSeq);
     }
 
     /**
@@ -777,7 +778,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgC2cArk(String userOpenid, String msgId,
                                             com.xuanji.qqbot.model.message.ArkMsg ark, int msgSeq) {
-        return messageApi.postC2c(userOpenid, PostMessage.ark(ark).reply(msgId, msgSeq));
+        return messaging.passiveC2cArk(userOpenid, msgId, ark, msgSeq);
     }
 
     /**
@@ -791,7 +792,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgC2cCard(String userOpenid, String msgId,
                                              com.xuanji.qqbot.model.message.ImageTextCard card, int msgSeq) {
-        return messageApi.postC2c(userOpenid, PostMessage.card(card).reply(msgId, msgSeq));
+        return messaging.passiveC2cCard(userOpenid, msgId, card, msgSeq);
     }
 
     /**
@@ -802,7 +803,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgGroup(String groupOpenid, PostMessage body) {
-        return messageApi.postGroup(groupOpenid, body);
+        return messaging.passiveGroup(groupOpenid, body);
     }
 
     /**
@@ -813,7 +814,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgC2c(String userOpenid, PostMessage body) {
-        return messageApi.postC2c(userOpenid, body);
+        return messaging.passiveC2c(userOpenid, body);
     }
 
     // ---- 被动：群消息私聊回复（2026-11-17 新增能力）----
@@ -851,7 +852,7 @@ public class Bot implements AutoCloseable {
             throw new IllegalArgumentException("groupMsgId 不能为空");
         }
         Objects.requireNonNull(body, "body");
-        return messageApi.postC2c(userOpenid, body.reply(groupMsgId, seqAllocator.next(groupMsgId)));
+        return messaging.replyC2cToGroupSender(userOpenid, groupMsgId, body);
     }
 
     // ---- 被动：按 event_id（系统事件回复；与 msg_id 二选一）----
@@ -867,7 +868,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgGroupByEvent(String groupOpenid, String eventId, String content) {
-        return messageApi.postGroup(groupOpenid, PostMessage.text(content).replyByEvent(eventId));
+        return messaging.passiveGroupByEvent(groupOpenid, eventId, content);
     }
 
     /**
@@ -879,7 +880,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgC2cByEvent(String userOpenid, String eventId, String content) {
-        return messageApi.postC2c(userOpenid, PostMessage.text(content).replyByEvent(eventId));
+        return messaging.passiveC2cByEvent(userOpenid, eventId, content);
     }
 
     /**
@@ -894,13 +895,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgGroupAuto(String groupOpenid, String msgId, String eventId,
                                                String content, int msgSeq) {
-        PostMessage body = PostMessage.text(content);
-        if (msgId != null && !msgId.isBlank()) {
-            body = body.reply(msgId, msgSeq);
-        } else if (eventId != null && !eventId.isBlank()) {
-            body = body.replyByEvent(eventId);
-        }
-        return messageApi.postGroup(groupOpenid, body);
+        return messaging.passiveGroupAuto(groupOpenid, msgId, eventId, content, msgSeq);
     }
 
     // ---- 组合：引用 / 富媒体 ----
@@ -921,10 +916,7 @@ public class Bot implements AutoCloseable {
      */
     public MessageIdResult passiveMsgGroupWithReference(String groupOpenid, String replyMsgId, int msgSeq,
                                                         String content, String referenceIdx) {
-        PostMessage body = PostMessage.text(content)
-                .reply(replyMsgId, msgSeq)
-                .withReference(referenceIdx);
-        return messageApi.postGroup(groupOpenid, body);
+        return messaging.passiveGroupWithReference(groupOpenid, replyMsgId, msgSeq, content, referenceIdx);
     }
 
     /**
@@ -937,7 +929,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult passiveMsgGroupMedia(String groupOpenid, String msgId, int msgSeq, String fileInfo) {
-        return messageApi.postGroup(groupOpenid, PostMessage.media(fileInfo).reply(msgId, msgSeq));
+        return messaging.passiveGroupMedia(groupOpenid, msgId, msgSeq, fileInfo);
     }
 
     /**
@@ -950,10 +942,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult send(Scope scope, String openid, PostMessage body, ReplyTarget target) {
-        PostMessage msg = target == null ? body : target.apply(body);
-        return scope == Scope.GROUP
-                ? messageApi.postGroup(openid, msg)
-                : messageApi.postC2c(openid, msg);
+        return messaging.send(scope, openid, body, target);
     }
 
     /**
@@ -1012,7 +1001,7 @@ public class Bot implements AutoCloseable {
      * @return file_info
      */
     public FileInfo uploadGroupMediaUrl(String groupOpenid, FileType fileType, String url) {
-        return mediaApi.uploadUrl(Scope.GROUP, groupOpenid, fileType, url);
+        return mediaActions.uploadGroupUrl(groupOpenid, fileType, url);
     }
 
     /**
@@ -1024,7 +1013,7 @@ public class Bot implements AutoCloseable {
      * @return file_info
      */
     public FileInfo uploadC2cMediaUrl(String userOpenid, FileType fileType, String url) {
-        return mediaApi.uploadUrl(Scope.C2C, userOpenid, fileType, url);
+        return mediaActions.uploadC2cUrl(userOpenid, fileType, url);
     }
 
     /**
@@ -1037,7 +1026,7 @@ public class Bot implements AutoCloseable {
      * @return file_info
      */
     public FileInfo uploadMedia(Scope scope, String openid, FileType fileType, Path file) {
-        return mediaApi.uploadFile(scope, openid, fileType, file);
+        return mediaActions.upload(scope, openid, fileType, file);
     }
 
     /**
@@ -1050,13 +1039,7 @@ public class Bot implements AutoCloseable {
      * @return 发送结果
      */
     public MessageIdResult sendMedia(Scope scope, String openid, String fileInfo, ReplyTarget target) {
-        PostMessage body = PostMessage.media(fileInfo);
-        if (target != null) {
-            body = target.apply(body);
-        }
-        return scope == Scope.GROUP
-                ? messageApi.postGroup(openid, body)
-                : messageApi.postC2c(openid, body);
+        return mediaActions.send(scope, openid, fileInfo, target);
     }
 
     // ==================== 事件与连接 ====================
@@ -1258,8 +1241,7 @@ public class Bot implements AutoCloseable {
      * @return 网关守护
      */
     public GatewaySupervisor connectGateway(long intents, boolean failFast, int[] shard) {
-        subscriptions.setIntents(intents);
-        return runtime.connect(intents, failFast, shard);
+        return connectionActions.connect(intents, failFast, shard);
     }
 
     /**
@@ -1272,7 +1254,7 @@ public class Bot implements AutoCloseable {
      * @return 接入状态
      */
     public com.xuanji.qqbot.ws.ConnectState connectState() {
-        return runtime.state();
+        return connectionActions.state();
     }
 
     /**
@@ -1281,7 +1263,7 @@ public class Bot implements AutoCloseable {
      * @return 快照（永不返回 null）
      */
     public com.xuanji.qqbot.ws.ConnectionInfo connectionInfo() {
-        return runtime.info();
+        return connectionActions.info();
     }
 
     /**
@@ -1298,7 +1280,7 @@ public class Bot implements AutoCloseable {
      * @return 是否标记为 webhook 接入
      */
     public boolean isWebhookMode() {
-        return runtime.isWebhookMode();
+        return connectionActions.isWebhookMode();
     }
 
     // ==================== 进阶：分组 API ====================
