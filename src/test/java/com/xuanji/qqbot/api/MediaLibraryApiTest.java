@@ -28,7 +28,11 @@ class MediaLibraryApiTest {
             requests.add(request);
             String path = request.uri().getPath();
             String body;
-            if (path.endsWith("/prepare")) {
+            if ("PUT".equalsIgnoreCase(request.method())) {
+                return new Transport.RawResponse(200,
+                        Map.of("ETag", "\"574a841e3d2e8065\""),
+                        new byte[0]);
+            } else if (path.endsWith("/prepare")) {
                 body = """
                         {"upload_id":"up1","presigned_url":"https://cos.example/p","expires_in":3600}
                         """;
@@ -101,13 +105,34 @@ class MediaLibraryApiTest {
     @Test
     void completeSendsUploadIdAndEtag() {
         FakeTransport t = new FakeTransport();
-        MediaUploadResult r = api(t).complete("up1", "abcdef");
+        MediaUploadResult r = api(t).complete("up1", "\"abcdef\"");
         String body = new String(t.requests.get(0).body(), StandardCharsets.UTF_8);
         assertTrue(t.requests.get(0).uri().getPath().endsWith("/v2/media-images/complete"));
         assertTrue(body.contains("\"upload_id\":\"up1\""));
         assertTrue(body.contains("\"md5\":\"abcdef\""));
         assertEquals("qqbot-media://image/v1/TOK", r.url());
         assertEquals(7_776_000L, r.ttl());
+    }
+
+    @Test
+    void uploadStripsQuotesFromCosEtag() {
+        FakeTransport t = new FakeTransport();
+        api(t).upload("a.png".getBytes(StandardCharsets.UTF_8), "a.png");
+
+        Transport.RawRequest complete = t.requests.stream()
+                .filter(r -> r.uri().getPath().endsWith("/complete"))
+                .findFirst().orElseThrow();
+        String body = new String(complete.body(), StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"md5\":\"574a841e3d2e8065\""));
+        assertFalse(body.contains("\\\"574a"));
+    }
+
+    @Test
+    void normalizeWeakEtag() {
+        assertEquals("574a841e", MediaLibraryApi.normalizeEtag("W/\"574A841E\""));
+        assertEquals("574a841e", MediaLibraryApi.normalizeEtag("\"574a841e\""));
+        assertEquals("574a841e", MediaLibraryApi.normalizeEtag("574a841e"));
+        assertEquals(null, MediaLibraryApi.normalizeEtag("\"\""));
     }
 
     @Test

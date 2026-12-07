@@ -2,6 +2,16 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.1.3 — 未发布
+
+### 修复
+
+- 素材管理 `MediaLibraryApi` 直传后未去除 COS `ETag` 的双引号，导致
+  `/v2/media-images/complete` 的 `md5` 变成 `"574a...d2"`，服务端返回 40035003。
+- 新增 `normalizeEtag`：去掉 `W/` 弱校验前缀、首尾双引号、空白并统一小写；
+  `complete(uploadId, md5)` 也做同样的容错。
+- 新增回归测试覆盖带引号 ETag、`W/"..."`、无引号三种情况。
+
 ## 1.1.2 — 2026-12-03
 
 围绕「频道域补齐 + 场景门面全面对齐」：

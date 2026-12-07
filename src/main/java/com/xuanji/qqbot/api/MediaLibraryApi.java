@@ -250,7 +250,7 @@ public final class MediaLibraryApi implements AutoCloseable {
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("upload_id", uploadId);
-        body.put("md5", md5Hex);
+        body.put("md5", normalizeEtag(md5Hex));
         return api.post("/v2/media-images/complete", body, MediaUploadResult.class);
     }
 
@@ -333,15 +333,41 @@ public final class MediaLibraryApi implements AutoCloseable {
             entry.http(resp.status()).cost(elapsedMs(start)).exception(ex).error("素材直传");
             throw ex;
         }
-        String etag = resp.header("ETag");
+        String etag = normalizeEtag(resp.header("ETag"));
         entry.http(resp.status()).cost(elapsedMs(start));
-        if (etag == null) {
+        if (etag == null || etag.isBlank()) {
             // COS 未回 ETag 时用本地计算结果兜底（单段上传时两者等价）
             entry.unknown("素材直传", "未返回 ETag，改用本地 MD5");
             return MediaApi.md5Hex(data);
         }
         entry.field("etag", etag).success("素材直传");
         return etag;
+    }
+
+    /**
+     * COS 的 ETag 带双引号，某些代理还会返回 W/ 弱校验前缀；
+     * complete 接口要求的是 32 位 MD5 裸值，这里统一去掉引号并转小写。
+     *
+     * @param raw 原始 ETag，例如 {@code "574a841e...d2"} / {@code W/"..."}
+     * @return 裸 MD5；无法解析时返回 null
+     */
+    static String normalizeEtag(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String value = raw.trim();
+        if (value.regionMatches(true, 0, "W/", 0, 2)) {
+            value = value.substring(2).trim();
+        }
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        value = value.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        // COS 单段上传 ETag 就是 MD5；兼容极少数多段 ETag（带 -N）时保留原值由服务端判定。
+        return value.toLowerCase(Locale.ROOT);
     }
 
     private static long elapsedMs(long startNanos) {
