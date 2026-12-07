@@ -6,7 +6,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.2</version>
+    <version>1.1.3</version>
 </dependency>
 ```
 

@@ -70,14 +70,14 @@ Bot.start(System.getenv("QQBOT_APP_ID"), System.getenv("QQBOT_APP_SECRET"))
 |--------|------|
 | 最快跑通 | [快速开始](#快速开始) |
 | 直接复制示例 | [示例目录](examples/)（回声/禁言/撤回/群信息） |
-| 单聊/群聊/私聊方法 | [13 · 场景能力与用法](docs/guide/13-场景能力与用法.md) |
+| 单聊/群聊/私聊方法 | [SDK 完全指南](SDK-GUIDE.md) |
 | 几个必须先搞懂的概念 | [核心概念](#核心概念) |
 | 支持哪些官方能力 | [能力矩阵](#能力矩阵) |
 | 订阅 / 开关事件 | [事件与订阅](#事件与订阅) |
 | 全部配置项 | [配置参考](#配置参考) |
 | 出问题怎么查 | [日志与排错](#日志与排错) |
 | 同时跑多台机器人 | [多机器人](#多机器人) |
-| 参与贡献 / 赞助 | [GitHub 协作与赞助](docs/guide/12-GitHub协作与赞助.md) |
+| 参与贡献 / 赞助 | [贡献指南](CONTRIBUTING.md) |
 | 个人 / 企业怎么选 | [开发者指引](#开发者指引) |
 | 许可证与合规 | [License](#license) |
 
@@ -97,11 +97,11 @@ Bot.start(System.getenv("QQBOT_APP_ID"), System.getenv("QQBOT_APP_SECRET"))
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.2</version>
+    <version>1.1.3</version>
 </dependency>
 ```
 
-> 1.1.2 已发布到 Maven Central；直接使用上面的依赖即可。
+> 1.1.3 已发布到 Maven Central；直接使用上面的依赖即可。
 
 ## 快速开始
 
@@ -228,7 +228,7 @@ bot.groups().muteMentioned(msg, Duration.ofMinutes(1));
 富类型统一用 `OutgoingMessage`：`text / markdown / image / media / ark / card / embed`。
 旧 `replyMarkdown / replyArk / ...` 仍兼容，但新代码建议用 `reply(event, OutgoingMessage.xxx(...))`。
 
-单聊/群聊/私聊的完整方法表见 [13 · 场景能力与用法](docs/guide/13-场景能力与用法.md)。
+单聊/群聊/私聊的完整方法表见 [SDK 完全指南](SDK-GUIDE.md)。
 
 ### 语法糖速览
 
@@ -345,7 +345,7 @@ long bits = bot.intents();
 
 可选 intent：`GROUP_AND_C2C_EVENT`、`GROUP_MEMBER_EVENT`（**群成员事件是独立 intent，最容易漏**）、`INTERACTION`、`PUBLIC_GUILD_MESSAGES` 等。名称大小写不敏感，`-`/空格均可；未知名称会 WARN 并兜底为「订阅全部」。
 
-注解一览见 [注解表](#注解表)，事件字段见 `docs/guide/03-事件订阅.md`。
+注解一览见 [注解表](#注解表)，事件字段见 [SDK 完全指南](SDK-GUIDE.md)。
 
 ## 多机器人
 
@@ -439,7 +439,7 @@ Redis 故障时 token/去重/seq/配额回退本地内存，防重放按安全�
 | 只看异常 | `logging.level.com.xuanji.qqbot: WARN` |
 | 原始报文 | `xuanji.debug.raw-payload: true`（默认关闭，单条 4000 字符截断） |
 
-完整对照表见 `docs/guide/09-日志与排查.md`。
+完整排查说明见 [SDK 完全指南](SDK-GUIDE.md)。
 
 ## 消息类型一览
 
@@ -581,7 +581,7 @@ assertEquals("/v2/groups/G1/messages", fake.last().uri().getPath());
 | 你是谁 | 建议路线 |
 |--------|----------|
 | 个人 / 小团队 | 直接按本文快速开始；先跑通单机器人，再考虑多机器人；出错先看 `[OUT] ... 失败` 里的 `hint` |
-| 企业 / 平台方 | 关注可观测（健康检查 / 指标 / MDC）、异步与重试、跨实例限流、密钥管理、发布工程——详见 `docs/guide/10-开发者指南.md` |
+| 企业 / 平台方 | 关注可观测（健康检查 / 指标 / MDC）、异步与重试、跨实例限流、密钥管理、发布工程——详见 [SDK 完全指南](SDK-GUIDE.md) |
 
 ## K8s 探针建议
 
@@ -609,7 +609,7 @@ management:
 - 安全漏洞：走私密报告，见 [SECURITY.md](SECURITY.md)
 - 行为准则：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - 邮箱：`3078267160@qq.com`
-- 赞助与多人维护路线：[GitHub 协作与赞助](docs/guide/12-GitHub协作与赞助.md)
+- 赞助与多人维护路线：[贡献指南](CONTRIBUTING.md)
 
 ## License
 
