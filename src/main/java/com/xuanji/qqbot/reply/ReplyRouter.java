@@ -3,7 +3,6 @@ package com.xuanji.qqbot.reply;
 import com.xuanji.qqbot.api.ChannelApi;
 import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.event.Event;
-import com.xuanji.qqbot.event.ForumEvent;
 import com.xuanji.qqbot.model.message.MessageIdResult;
 import com.xuanji.qqbot.model.message.MsgSeqAllocator;
 import com.xuanji.qqbot.model.message.OutgoingMessage;
@@ -21,7 +20,8 @@ import java.util.Objects;
  *   <li>频道：{@code POST /channels/{channel_id}/messages}，只带 msg_id（平台无 msg_seq）</li>
  *   <li>频道私信：{@code POST /dms/{guild_id}/messages}，同上</li>
  * </ul>
- * 论坛事件无「回复」能力（官方只开放发新帖），会抛 {@link UnsupportedOperationException} 并给出替代写法。
+ * 论坛/表态/频道成员事件按官方「发送子频道消息」文档走 {@code event_id} 被动回复；
+ * 若事件既没有 {@code msg_id} 也没有 {@code event_id}，会明确抛错，不会静默变成主动消息。
  * <p>
  * 一般通过 {@code Bot.reply(...)} 使用；独立出来的目的是让路由逻辑可单测、可替换。
  */
@@ -52,11 +52,6 @@ public final class ReplyRouter {
     public MessageIdResult reply(Event event, OutgoingMessage msg) {
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(msg, "msg");
-        if (event instanceof ForumEvent) {
-            throw new UnsupportedOperationException(
-                    "论坛事件无法\"回复\"：官方只提供发表帖子接口，没有评论/回复接口。"
-                            + "要发新帖用 channel().createForumThread(channelId, title, content)；type=" + event.type());
-        }
         String channelId = event.channelId();
         if (channelId != null && !channelId.isBlank()) {
             return replyChannel(event, msg, channelId);
@@ -96,47 +91,113 @@ public final class ReplyRouter {
      */
     private MessageIdResult replyChannel(Event event, OutgoingMessage msg, String channelId) {
         String msgId = event.messageId();
+        String eventId = event.eventId();
         String guildId = event.guildId();
         boolean direct = event.type() != null && event.type().startsWith("DIRECT_MESSAGE");
+        boolean dm = direct && guildId != null && !guildId.isBlank();
 
-        // Embed：频道 / 频道私信专有
-        if (msg.embed() != null) {
-            com.xuanji.qqbot.model.channel.ChannelModels.ChannelMessage sent =
-                    direct && guildId != null && !guildId.isBlank()
-                            ? channelApi.sendDmEmbed(guildId, msg.embed(), msgId)
-                            : channelApi.sendEmbed(channelId, msg.embed(), msgId);
-            return id(sent);
+        // 官方频道发送接口支持 msg_id 或 event_id，二者任意一个即被动消息。
+        // 普通频道消息优先 msg_id；论坛、表态和频道成员事件官方要求用 event_id。
+        boolean preferEventId = event instanceof com.xuanji.qqbot.event.ForumEvent
+                || (event instanceof com.xuanji.qqbot.event.ChannelRawEvent raw
+                && isEventIdReplyType(raw.type()));
+        String passiveMsgId = !preferEventId && msgId != null && !msgId.isBlank() ? msgId : null;
+        String passiveEventId = passiveMsgId == null && eventId != null && !eventId.isBlank()
+                ? eventId : null;
+        if (passiveMsgId == null && passiveEventId == null) {
+            throw new IllegalArgumentException("频道事件既没有 msg_id 也没有信封 event_id，"
+                    + "无法按官方被动回复发送；type=" + event.type());
         }
-        // 图片：image 字段传公网 URL
-        if (msg.imageUrl() != null) {
-            var sent = direct && guildId != null && !guildId.isBlank()
-                    ? channelApi.sendDmImage(guildId, msg.imageUrl(), msgId)
-                    : channelApi.sendImage(channelId, msg.imageUrl(), msgId);
-            return id(sent);
-        }
-        // file_info 富媒体：频道消息接口没有 msg_type/media 字段
-        if (msg.post() != null && msg.post().media() != null) {
+
+        var post = msg.post();
+        if (post != null && post.media() != null) {
             throw new UnsupportedOperationException(
                     "频道域不支持 file_info 富媒体：用 OutgoingMessage.image(图片URL)，"
                             + "或用 sendMessage(channelId, Map) 自行组织 image/embed/ark 字段；type=" + event.type());
         }
+
+        if (msg.embed() != null) {
+            var sent = dm
+                    ? (passiveEventId != null
+                    ? channelApi.sendDmEmbedByEvent(guildId, msg.embed(), passiveEventId)
+                    : channelApi.sendDmEmbed(guildId, msg.embed(), passiveMsgId))
+                    : (passiveEventId != null
+                    ? channelApi.sendEmbedByEvent(channelId, msg.embed(), passiveEventId)
+                    : channelApi.sendEmbed(channelId, msg.embed(), passiveMsgId));
+            return id(sent);
+        }
+        if (msg.imageUrl() != null) {
+            var sent = dm
+                    ? (passiveEventId != null
+                    ? channelApi.sendDmImageByEvent(guildId, msg.imageUrl(), passiveEventId)
+                    : channelApi.sendDmImage(guildId, msg.imageUrl(), passiveMsgId))
+                    : (passiveEventId != null
+                    ? channelApi.sendImageByEvent(channelId, msg.imageUrl(), passiveEventId)
+                    : channelApi.sendImage(channelId, msg.imageUrl(), passiveMsgId));
+            return id(sent);
+        }
+        if (post != null && post.ark() != null) {
+            var sent = dm
+                    ? (passiveEventId != null
+                    ? channelApi.sendDmArkByEvent(guildId, post.ark(), passiveEventId)
+                    : channelApi.sendDmArk(guildId, post.ark(), passiveMsgId))
+                    : (passiveEventId != null
+                    ? channelApi.sendArkByEvent(channelId, post.ark(), passiveEventId)
+                    : channelApi.sendArk(channelId, post.ark(), passiveMsgId));
+            return id(sent);
+        }
+        if (post != null && post.messageReference() != null
+                && post.messageReference().messageId() != null) {
+            var sent = dm
+                    ? (passiveEventId != null
+                    ? channelApi.sendDmReferenceByEvent(guildId, msg.text() == null ? "" : msg.text(),
+                    post.messageReference().messageId(), passiveEventId)
+                    : channelApi.sendDmReference(guildId, msg.text() == null ? "" : msg.text(),
+                    post.messageReference().messageId(), passiveMsgId))
+                    : (passiveEventId != null
+                    ? channelApi.sendReferenceByEvent(channelId, msg.text() == null ? "" : msg.text(),
+                    post.messageReference().messageId(), passiveEventId)
+                    : channelApi.sendReference(channelId, msg.text() == null ? "" : msg.text(),
+                    post.messageReference().messageId(), passiveMsgId));
+            return id(sent);
+        }
         if (msg.markdown() != null && msg.text() == null) {
-            // 频道消息没有 msg_type，Markdown 走 markdown 字段；不能再当 content 发送，
-            // 否则用户会看到字面量 "# 标题"，无异常也无日志。
-            var sent = direct && guildId != null && !guildId.isBlank()
-                    ? channelApi.sendDmMarkdown(guildId, msg.markdown(), msgId)
-                    : channelApi.sendMarkdown(channelId, msg.markdown(), msgId);
+            var sent = dm
+                    ? (passiveEventId != null
+                    ? channelApi.sendDmMarkdownByEvent(guildId, msg.markdown(), passiveEventId)
+                    : channelApi.sendDmMarkdown(guildId, msg.markdown(), passiveMsgId))
+                    : (passiveEventId != null
+                    ? channelApi.sendMarkdownByEvent(channelId, msg.markdown(), passiveEventId)
+                    : channelApi.sendMarkdown(channelId, msg.markdown(), passiveMsgId));
             return id(sent);
         }
         String text = msg.text();
         if (text == null) {
-            throw new IllegalArgumentException("频道域支持文本 / Markdown / 图片(URL) / Embed，当前消息体不在此列, type="
-                    + event.type());
+            throw new IllegalArgumentException(
+                    "频道域支持文本 / Markdown / 图片(URL) / Embed / Ark / 引用，当前消息体不在此列, type="
+                            + event.type());
         }
-        var sent = direct && guildId != null && !guildId.isBlank()
-                ? channelApi.sendDmMessage(guildId, text, msgId)
-                : channelApi.sendText(channelId, text, msgId);
+        var sent = dm
+                ? (passiveEventId != null
+                ? channelApi.sendDmTextByEvent(guildId, text, passiveEventId)
+                : channelApi.sendDmMessage(guildId, text, passiveMsgId))
+                : (passiveEventId != null
+                ? channelApi.sendTextByEvent(channelId, text, passiveEventId)
+                : channelApi.sendText(channelId, text, passiveMsgId));
         return id(sent);
+    }
+
+    /**
+     * 官方「发送子频道消息」文档列出的 event_id 被动回复事件：
+     * 频道成员、表情表态、论坛主题/帖子/回复。
+     */
+    private static boolean isEventIdReplyType(String type) {
+        if (type == null) {
+            return false;
+        }
+        return type.startsWith("MESSAGE_REACTION_")
+                || type.startsWith("FORUM_")
+                || type.startsWith("GUILD_MEMBER_");
     }
 
     private static MessageIdResult id(com.xuanji.qqbot.model.channel.ChannelModels.ChannelMessage sent) {

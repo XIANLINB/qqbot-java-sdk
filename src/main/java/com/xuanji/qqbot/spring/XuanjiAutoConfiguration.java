@@ -44,8 +44,9 @@ public class XuanjiAutoConfiguration {
     /**
      * 多机器人注册表：按配置创建全部 Bot 实例。
      *
-     * @param props         配置
-     * @param eventExecutor 事件回调线程池（xuanji.event.pool-size=0 时为 null，回退同步执行）
+     * @param props                 配置
+     * @param eventExecutorProvider 事件回调线程池 Provider（xuanji.event.pool-size=0 时为空，回退同步执行）
+     * @param clusterStoresProvider 跨实例存储 Provider
      * @return 注册表
      */
     @Bean(name = "xuanjiBotRegistry", destroyMethod = "close")
@@ -200,7 +201,39 @@ public class XuanjiAutoConfiguration {
     }
 
     /**
-     * 新建事件线程池（有界队列 + 丢弃告警 + 命名线程）。
+     * 事件线程池的拒绝策略：记录后抛 {@link java.util.concurrent.RejectedExecutionException}。
+     * <p>
+     * <b>不能在这里吞掉拒绝</b>：{@code Events.dispatch} 正是靠捕获这个异常改在收包线程同步执行，
+     * 保证事件不丢、{@code pendingEvents} 不泄漏；吞掉会让事件静默消失。
+     * 也不能用 CallerRunsPolicy：它会在池内线程里再跑一个任务，与 Events 的同步兜底叠加。
+     *
+     * @param name     机器人名称（日志用；null 表示共享池）
+     * @param poolSize 线程数
+     * @param capacity 队列容量
+     * @return 拒绝策略
+     */
+    static java.util.concurrent.RejectedExecutionHandler rejectionHandler(String name,
+                                                                         int poolSize, int capacity) {
+        AtomicInteger rejected = new AtomicInteger();
+        return (r, executor) -> {
+            int c = rejected.incrementAndGet();
+            // 只在首次与每 100 次打一条，避免把磁盘刷爆
+            if (c == 1 || c % 100 == 0) {
+                SdkLog.of(log, LogDomain.BOOT, name)
+                        .field("累计拒绝", c)
+                        .field("池大小", poolSize)
+                        .field("队列容量", capacity)
+                        .warn("事件队列已满", "改在收包线程同步执行（会变慢但事件不丢）；"
+                                + "可加大 event-pool-size / queue-capacity");
+            }
+            throw new java.util.concurrent.RejectedExecutionException(
+                    "xuanji 事件队列已满（pool=" + poolSize + ", queue=" + capacity
+                            + ", 累计拒绝 " + c + " 次）");
+        };
+    }
+
+    /**
+     * 新建事件线程池（有界队列 + 拒绝转同步 + 命名线程）。
      *
      * @param poolSize 线程数
      * @param name     机器人名称（线程名用）
@@ -209,7 +242,6 @@ public class XuanjiAutoConfiguration {
      */
     private static ExecutorService newEventPool(int poolSize, String name, int queueCapacity) {
         AtomicInteger idx = new AtomicInteger();
-        AtomicInteger rejected = new AtomicInteger();
         int capacity = Math.max(1, queueCapacity);
         String prefix = "xuanji-event-" + (name == null || name.isBlank() ? "" : name + "-");
         return new ThreadPoolExecutor(poolSize, poolSize, 60, TimeUnit.SECONDS,
@@ -217,16 +249,7 @@ public class XuanjiAutoConfiguration {
             Thread t = new Thread(r, prefix + idx.incrementAndGet());
             t.setDaemon(true);
             return t;
-        }, (r, executor) -> {
-            int c = rejected.incrementAndGet();
-            if (c == 1 || c % 100 == 0) {
-                SdkLog.of(log, LogDomain.BOOT, name)
-                        .field("累计丢弃", c)
-                        .field("池大小", poolSize)
-                        .field("队列容量", capacity)
-                        .warn("事件队列已满", "handler 处理不过来，已丢弃事件；可加大 event-pool-size 或 queue-capacity");
-            }
-        });
+        }, rejectionHandler(name, poolSize, capacity));
     }
 
     /**
@@ -286,22 +309,11 @@ public class XuanjiAutoConfiguration {
         }
         int capacity = Math.max(1, props.getEvent().getQueueCapacity());
         AtomicInteger idx = new AtomicInteger();
-        AtomicInteger rejected = new AtomicInteger();
         return new ThreadPoolExecutor(n, n, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(capacity), r -> {
             Thread t = new Thread(r, "xuanji-event-" + idx.incrementAndGet());
             t.setDaemon(true);
             return t;
-        }, (r, executor) -> {
-            int c = rejected.incrementAndGet();
-            // 只在首次与每 100 次打一条，避免把磁盘刷爆
-            if (c == 1 || c % 100 == 0) {
-                SdkLog.of(log, LogDomain.BOOT, "xuanji")
-                        .field("累计丢弃", c)
-                        .field("池大小", n)
-                        .field("队列容量", capacity)
-                        .warn("事件队列已满", "handler 处理不过来，已丢弃事件；可加大 xuanji.event.pool-size 或 queue-capacity");
-            }
-        });
+        }, rejectionHandler("xuanji", n, capacity));
     }
 }

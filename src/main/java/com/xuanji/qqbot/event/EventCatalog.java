@@ -49,8 +49,18 @@ public final class EventCatalog {
             new Descriptor(EventType.GROUP_DEL_ROBOT, "机器人退群", Intents.GROUP_AND_C2C_EVENT),
             new Descriptor(EventType.GROUP_MSG_RECEIVE, "群推送开启", Intents.GROUP_AND_C2C_EVENT),
             new Descriptor(EventType.GROUP_MSG_REJECT, "群推送关闭", Intents.GROUP_AND_C2C_EVENT),
-            new Descriptor(EventType.GROUP_JOIN_REQUEST, "入群申请", Intents.GROUP_AND_C2C_EVENT),
+            // 官方向导：用户申请加群属 GROUP_MEMBER_EVENT (1<<24)，机器人须为群管理员才收得到
+            new Descriptor(EventType.GROUP_JOIN_REQUEST, "入群申请", Intents.GROUP_MEMBER_EVENT),
             new Descriptor(EventType.SUBSCRIBE_MESSAGE_STATUS, "订阅授权变更", Intents.GROUP_AND_C2C_EVENT),
+            // ---- 群机器人状态 / 权限（2026-12-11 新增，均属 1<<25）----
+            new Descriptor(EventType.GROUP_BOT_PROACTIVE_MSG_CHANGE, "机器人主动消息开关变更",
+                    Intents.GROUP_AND_C2C_EVENT),
+            new Descriptor(EventType.GROUP_BOT_RECV_SCOPE_CHANGE, "机器人接收范围变更",
+                    Intents.GROUP_AND_C2C_EVENT),
+            new Descriptor(EventType.GROUP_MEMBER_ROLE_CHANGE, "群成员角色变更",
+                    Intents.GROUP_AND_C2C_EVENT),
+            new Descriptor(EventType.GROUP_BOT_PERMISSION_CHANGE, "机器人权限变更",
+                    Intents.GROUP_AND_C2C_EVENT),
             // ---- 群成员（独立 intent）----
             new Descriptor(EventType.GROUP_MEMBER_ADD, "群成员加入", Intents.GROUP_MEMBER_EVENT),
             new Descriptor(EventType.GROUP_MEMBER_REMOVE, "群成员移除", Intents.GROUP_MEMBER_EVENT),

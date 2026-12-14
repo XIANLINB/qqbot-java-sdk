@@ -37,6 +37,20 @@ public record InteractionCreate(
     public static final int TYPE_INLINE_KEYBOARD = 11;
     /** 单聊快捷菜单 */
     public static final int TYPE_CALLBACK_COMMAND = 12;
+    /** 消息反馈（点赞/点踩） */
+    public static final int TYPE_MESSAGE_FEEDBACK = 13;
+    /** 清空会话 */
+    public static final int TYPE_CLEAR_SESSION = 14;
+    /** 故事集 */
+    public static final int TYPE_STORY = 15;
+    /** 切换模型 */
+    public static final int TYPE_SWITCH_MODEL = 16;
+    /** 用户授权 */
+    public static final int TYPE_USER_AUTHORIZE = 18;
+    /** 群授权 */
+    public static final int TYPE_GROUP_AUTHORIZE = 19;
+    /** 群授权状态 */
+    public static final int TYPE_GROUP_AUTHORIZE_STATUS = 20;
 
     @Override
     public String eventId() {
@@ -100,6 +114,28 @@ public record InteractionCreate(
     }
 
     /**
+     * @return 消息场景信息（type=13 消息反馈），可能为 null
+     */
+    public InteractionMessageScene messageScene() {
+        return data == null || data.resolved() == null ? null : data.resolved().messageScene();
+    }
+
+    /**
+     * @return 授权数据（type=18/19 用户/群授权），可能为 null
+     */
+    public AuthorizeData authorizeData() {
+        return data == null || data.resolved() == null ? null : data.resolved().authorizeData();
+    }
+
+    /**
+     * @return 是否授权类互动（type=18/19）
+     */
+    public boolean isAuthorize() {
+        return interactionType != null
+                && (interactionType == TYPE_USER_AUTHORIZE || interactionType == TYPE_GROUP_AUTHORIZE);
+    }
+
+    /**
      * 互动数据。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -121,7 +157,63 @@ public record InteractionCreate(
             @JsonProperty("message_id") String messageId,
             @JsonProperty("feedback_opt") String feedbackOpt,
             @JsonProperty("checked") Integer checked,
-            @JsonProperty("action") String action
+            @JsonProperty("action") String action,
+            /** 消息场景信息（仅 type=13 消息反馈） */
+            @JsonProperty("message_scene") InteractionMessageScene messageScene,
+            /** 授权数据（仅 type=18/19 用户/群授权） */
+            @JsonProperty("authorize_data") AuthorizeData authorizeData
     ) {
+        /**
+         * 兼容旧构造（message_scene / authorize_data 缺省）。
+         *
+         * @param buttonData  按钮 data
+         * @param buttonId    按钮 id
+         * @param userId      操作用户 ID
+         * @param featureId   功能 ID
+         * @param messageId   操作的消息 ID
+         * @param feedbackOpt 反馈选项
+         * @param checked     反馈是否选中
+         * @param action      操作类型
+         */
+        public Resolved(String buttonData, String buttonId, String userId, String featureId,
+                        String messageId, String feedbackOpt, Integer checked, String action) {
+            this(buttonData, buttonId, userId, featureId, messageId, feedbackOpt, checked, action,
+                    null, null);
+        }
+    }
+
+    /**
+     * 消息场景信息（官方 InteractionMessageScene）。
+     *
+     * @param ext 扩展信息键值对列表，如 disable_net_search=1
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record InteractionMessageScene(
+            @JsonProperty("ext") java.util.List<String> ext
+    ) {
+        public InteractionMessageScene {
+            ext = ext == null ? java.util.List.of() : java.util.List.copyOf(ext);
+        }
+    }
+
+    /**
+     * 授权数据（官方 AuthorizeData，仅 type=18/19）。
+     *
+     * @param optScene 授权操作场景：setting=资料页设置，dialog=弹窗授权
+     * @param scope    授权范围：c2c_push=C2C 主动消息推送，group_push=群主动消息推送
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AuthorizeData(
+            @JsonProperty("opt_scene") String optScene,
+            @JsonProperty("scope") String scope
+    ) {
+        /** 资料页设置 */
+        public static final String SCENE_SETTING = "setting";
+        /** 弹窗授权 */
+        public static final String SCENE_DIALOG = "dialog";
+        /** C2C 主动消息推送 */
+        public static final String SCOPE_C2C_PUSH = "c2c_push";
+        /** 群主动消息推送 */
+        public static final String SCOPE_GROUP_PUSH = "group_push";
     }
 }

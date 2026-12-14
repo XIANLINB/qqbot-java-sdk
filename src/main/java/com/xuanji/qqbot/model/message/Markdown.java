@@ -23,4 +23,13 @@ public record Markdown(
     public static Markdown of(String content) {
         return new Markdown(content, null);
     }
+
+    /**
+     * @param content                原生 Markdown
+     * @param forceVerifyImageResource 图片转存失败时是否中断发送
+     * @return Markdown 消息
+     */
+    public static Markdown of(String content, Boolean forceVerifyImageResource) {
+        return new Markdown(content, forceVerifyImageResource);
+    }
 }

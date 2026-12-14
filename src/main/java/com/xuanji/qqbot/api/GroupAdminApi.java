@@ -7,6 +7,8 @@ import com.xuanji.qqbot.model.group.BlacklistPage;
 import com.xuanji.qqbot.model.group.GroupMember;
 import com.xuanji.qqbot.model.group.GroupMemberPage;
 import com.xuanji.qqbot.model.group.JoinRequestPage;
+import com.xuanji.qqbot.model.group.GroupAnnouncement;
+import com.xuanji.qqbot.model.group.GroupAnnouncementPage;
 import com.xuanji.qqbot.model.group.GroupBotState;
 import com.xuanji.qqbot.model.group.GroupInfo;
 import com.xuanji.qqbot.model.group.RestrictChatSetting;
@@ -23,9 +25,10 @@ import java.util.Objects;
  * 群管理动作：查群信息、看机器人群内状态、管成员、黑名单、禁言、入群审批。
  * 经 {@code Bot.group()} 访问。
  * <p>
- * 官方路径（2026-09）：
+ * 官方路径（2026-12）：
  * <ul>
  *   <li>GET  /info — 群基本信息</li>
+ *   <li>GET  /announces — 群公告列表（2026-12-11 新增）</li>
  *   <li>GET  /bot_state — 机器人群内状态</li>
  *   <li>GET  /members — 成员列表</li>
  *   <li>GET  /members/{member_openid} — 成员详情</li>
@@ -39,6 +42,11 @@ import java.util.Objects;
  * 机器人需具备群管理员身份（禁言/审批类）。
  */
 public final class GroupAdminApi {
+    /** 群公告单页默认条数 */
+    public static final int ANNOUNCE_DEFAULT_LIMIT = 10;
+    /** 群公告单页最大条数 */
+    public static final int ANNOUNCE_MAX_LIMIT = 50;
+
     private final ApiCall api;
 
     /**
@@ -104,14 +112,35 @@ public final class GroupAdminApi {
     }
 
     /**
-     * 批量移除群成员（单次最多 20 个）。
+     * 批量移除群成员（单次最多 20 个）。官方请求体只有 {@code member_openids}。
      *
-     * @param groupOpenid     群 OpenID
-     * @param memberOpenids   待移除 member_openid 列表
-     * @param addToBlacklist  是否同时加入群黑名单
+     * @param groupOpenid   群 OpenID
+     * @param memberOpenids 待移除 member_openid 列表
      * @return 移除结果
      */
-    public BatchRemoveMembersResult batchRemoveMembers(String groupOpenid, List<String> memberOpenids, boolean addToBlacklist) {
+    public BatchRemoveMembersResult batchRemoveMembers(String groupOpenid, List<String> memberOpenids) {
+        return batchRemoveMembers0(groupOpenid, memberOpenids, null);
+    }
+
+    /**
+     * 兼容旧签名，保留 1.1.x 的“同时拉黑”字段行为。
+     * 官方 2026-09 文档的请求体只列了 {@code member_openids}，新代码建议用两参版本并另调
+     * {@link #blacklistAdd(String, List)}。
+     *
+     * @param groupOpenid    群 OpenID
+     * @param memberOpenids  待移除 member_openid 列表
+     * @param addToBlacklist 是否同时加入群黑名单（历史字段）
+     * @return 移除结果
+     * @deprecated 用 {@link #batchRemoveMembers(String, List)}，拉黑另调 blacklistAdd
+     */
+    @Deprecated
+    public BatchRemoveMembersResult batchRemoveMembers(String groupOpenid, List<String> memberOpenids,
+                                                       boolean addToBlacklist) {
+        return batchRemoveMembers0(groupOpenid, memberOpenids, addToBlacklist);
+    }
+
+    private BatchRemoveMembersResult batchRemoveMembers0(String groupOpenid, List<String> memberOpenids,
+                                                         Boolean addToBlacklist) {
         require(groupOpenid, "groupOpenid");
         Objects.requireNonNull(memberOpenids, "memberOpenids");
         if (memberOpenids.isEmpty() || memberOpenids.size() > 20) {
@@ -120,8 +149,11 @@ public final class GroupAdminApi {
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("member_openids", memberOpenids);
-        body.put("add_to_member_blacklist", addToBlacklist);
-        return api.post("/v2/groups/" + enc(groupOpenid) + "/batch_remove_members", body, BatchRemoveMembersResult.class);
+        if (addToBlacklist != null) {
+            body.put("add_to_member_blacklist", addToBlacklist);
+        }
+        return api.post("/v2/groups/" + enc(groupOpenid) + "/batch_remove_members", body,
+                BatchRemoveMembersResult.class);
     }
 
     // ---- 黑名单 ----
@@ -187,6 +219,11 @@ public final class GroupAdminApi {
 
     private BlacklistOpResult blacklistOp(String groupOpenid, String op, List<String> memberOpenids) {
         require(groupOpenid, "groupOpenid");
+        Objects.requireNonNull(memberOpenids, "memberOpenids");
+        if (memberOpenids.isEmpty() || memberOpenids.size() > 20) {
+            throw new IllegalArgumentException("群黑名单操作一次需要 1~20 个 member_openid，实际 "
+                    + memberOpenids.size());
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("op", op);
         body.put("member_openids", memberOpenids);
@@ -229,6 +266,54 @@ public final class GroupAdminApi {
         return api.get("/v2/groups/" + enc(groupOpenid) + "/bot_state", GroupBotState.class);
     }
 
+    // ---- 群公告 ----
+
+    /**
+     * 查询群公告列表（分页）。返回公告与入群须知的合并列表，按时间倒序；
+     * 入群须知仅在首页出现且排在最前。
+     * 对应 GET /v2/groups/{group_openid}/announces（官方标注白名单，无权限常见 err_code=11253）。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param cursor      分页游标；首页传 null/空串
+     * @param limit       单页数量，默认 10，最大 50；null 表示用默认值
+     * @return 公告页
+     */
+    public GroupAnnouncementPage listAnnounces(String groupOpenid, String cursor, Integer limit) {
+        require(groupOpenid, "groupOpenid");
+        int pageSize = limit == null ? ANNOUNCE_DEFAULT_LIMIT : limit;
+        if (pageSize < 1 || pageSize > ANNOUNCE_MAX_LIMIT) {
+            throw new IllegalArgumentException("limit 需在 1~" + ANNOUNCE_MAX_LIMIT + " 之间，实际 " + pageSize);
+        }
+        String path = "/v2/groups/" + enc(groupOpenid) + "/announces"
+                + "?cursor=" + ApiCall.pathEncode(cursor == null ? "" : cursor)
+                + "&limit=" + pageSize;
+        return api.get(path, GroupAnnouncementPage.class);
+    }
+
+    /**
+     * 自动翻页遍历群公告（默认单页 10 条）。
+     *
+     * @param groupOpenid 群 OpenID
+     * @return 可迭代公告
+     */
+    public Iterable<GroupAnnouncement> announcementPages(String groupOpenid) {
+        return announcementPages(groupOpenid, null);
+    }
+
+    /**
+     * 自动翻页遍历群公告。
+     *
+     * @param groupOpenid 群 OpenID
+     * @param limit       单页数量，null 用默认值，最大 50
+     * @return 可迭代公告
+     */
+    public Iterable<GroupAnnouncement> announcementPages(String groupOpenid, Integer limit) {
+        return new PageIterator<>(cursor -> {
+            GroupAnnouncementPage page = listAnnounces(groupOpenid, cursor, limit);
+            return new Page<>(page.announces(), page.nextCursor(), page.hasMore());
+        });
+    }
+
     // ---- 禁言 ----
 
     /**
@@ -253,6 +338,9 @@ public final class GroupAdminApi {
     public void setMemberMute(String groupOpenid, List<SetMemberMuteState> members) {
         require(groupOpenid, "groupOpenid");
         Objects.requireNonNull(members, "members");
+        if (members.isEmpty() || members.size() > 20) {
+            throw new IllegalArgumentException("群成员禁言一次需要 1~20 个成员，实际 " + members.size());
+        }
         Map<String, Object> body = Map.of("members", members);
         api.post("/v2/groups/" + enc(groupOpenid) + "/restrict_chat_setting", body, Object.class);
     }

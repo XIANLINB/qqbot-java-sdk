@@ -9,12 +9,15 @@ import com.xuanji.qqbot.json.Json;
 
 /**
  * 群成员事件内部模型（防腐层）：GROUP_MEMBER_ADD / GROUP_MEMBER_REMOVE 共用。
+ * <p>
+ * GROUP_MEMBER_ADD 无 user_openid；GROUP_MEMBER_REMOVE 才可能带。
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MemberEventPayload(
         @JsonProperty("group_openid") String groupOpenid,
         @JsonProperty("union_group_openid") String unionGroupOpenid,
         @JsonProperty("member_openid") String memberOpenid,
+        @JsonProperty("user_openid") String userOpenid,
         @JsonProperty("timestamp") Object timestamp
 ) {
     /**
@@ -40,6 +43,7 @@ public record MemberEventPayload(
      * @return 移除事件
      */
     public GroupMemberRemove toRemove(String envelopeId) {
-        return new GroupMemberRemove(groupOpenid, unionGroupOpenid, memberOpenid, timestamp, envelopeId);
+        return new GroupMemberRemove(groupOpenid, unionGroupOpenid, memberOpenid, userOpenid,
+                timestamp, envelopeId);
     }
 }

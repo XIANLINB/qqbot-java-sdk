@@ -7,8 +7,11 @@ import com.xuanji.qqbot.model.media.MediaPrepareResult;
 import com.xuanji.qqbot.model.media.MediaUploadResult;
 import org.junit.jupiter.api.Test;
 
+import java.io.RandomAccessFile;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -161,5 +164,46 @@ class MediaLibraryApiTest {
         assertEquals("image/jpeg", MediaLibraryApi.contentTypeOf("a.jpeg"));
         assertEquals("image/webp", MediaLibraryApi.contentTypeOf("a.webp"));
         assertFalse(MediaLibraryApi.ALLOWED_CONTENT_TYPES.contains("image/bmp"));
+    }
+
+    /** 空文件在读取前就拒绝，不浪费一次 prepare。 */
+    @Test
+    void rejectsEmptyFileBeforeReading() throws Exception {
+        FakeTransport t = new FakeTransport();
+        Path tmp = Files.createTempFile("media", ".png");
+        try {
+            assertThrows(IllegalArgumentException.class, () -> api(t).upload(tmp));
+            assertTrue(t.requests.isEmpty(), "校验失败不应产生任何请求");
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /** 超过 10MB 上限时先看 size 直接拒绝，不把文件整个读进内存。 */
+    @Test
+    void rejectsOversizedFileBeforeReading() throws Exception {
+        FakeTransport t = new FakeTransport();
+        Path tmp = Files.createTempFile("media", ".png");
+        try (RandomAccessFile raf = new RandomAccessFile(tmp.toFile(), "rw")) {
+            raf.setLength(MediaLibraryApi.MAX_IMAGE_BYTES + 1);
+        }
+        try {
+            assertThrows(IllegalArgumentException.class, () -> api(t).upload(tmp));
+            assertTrue(t.requests.isEmpty(), "校验失败不应产生任何请求");
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /** close() 不拥有共享 Transport：关闭后同一个实例仍可继续上传。 */
+    @Test
+    void closeDoesNotBreakSharedTransport() {
+        FakeTransport t = new FakeTransport();
+        MediaLibraryApi api = api(t);
+        api.upload("a.png".getBytes(StandardCharsets.UTF_8), "a.png");
+        api.close();
+        api.upload("b.png".getBytes(StandardCharsets.UTF_8), "b.png");
+
+        assertEquals(2, t.requests.stream().filter(r -> r.uri().getPath().endsWith("/complete")).count());
     }
 }

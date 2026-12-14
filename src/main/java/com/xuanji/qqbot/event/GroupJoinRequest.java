@@ -17,7 +17,10 @@ import java.util.List;
  *   <li>invited — 被他人邀请，invited_by 为邀请人 OpenID</li>
  * </ul>
  * verify_info：验证消息 / 问答审核；
- * auto_approved：命中自动审批策略时出现（strategy_id）。
+ * auto_approved：命中自动审批策略时出现（strategy_id）；
+ * risk_tips / union_openid：安全提示语与跨应用统一标识（官方字段，可能为空）。
+ * <p>
+ * Intent：GROUP_MEMBER_EVENT (1&lt;&lt;24)
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record GroupJoinRequest(
@@ -26,6 +29,10 @@ public record GroupJoinRequest(
         @JsonProperty("apply_source") String applySource,
         @JsonProperty("group_openid") String groupOpenid,
         @JsonProperty("join_request_id") String joinRequestId,
+        /** 安全提示语：可疑消息为 warning_tips，命中风控规则时返回 top_tips */
+        @JsonProperty("risk_tips") String riskTips,
+        /** 用户在应用/开放平台下的统一标识（如有） */
+        @JsonProperty("union_openid") String unionOpenid,
         @JsonProperty("member_openid") String memberOpenid,
         @JsonProperty("username") String username,
         @JsonProperty("verify_info") JoinVerifyInfo verifyInfo,
@@ -36,9 +43,38 @@ public record GroupJoinRequest(
         @JsonProperty("bot") Boolean bot,
         @JsonIgnore String eventEnvelopeId
 ) implements Event {
+    /**
+     * 兼容旧构造（risk_tips / union_openid 缺省）。
+     *
+     * @param applyAt         申请时间
+     * @param applySource     申请来源
+     * @param groupOpenid     群 OpenID
+     * @param joinRequestId   申请 ID
+     * @param memberOpenid    申请人 OpenID
+     * @param username        申请人昵称
+     * @param verifyInfo      验证信息
+     * @param invitedBy       邀请人 OpenID
+     * @param autoApproved    自动审批信息
+     * @param bot             是否机器人账号
+     * @param eventEnvelopeId 信封 id
+     */
+    public GroupJoinRequest(String applyAt, String applySource, String groupOpenid, String joinRequestId,
+                            String memberOpenid, String username, JoinVerifyInfo verifyInfo, String invitedBy,
+                            AutoApproved autoApproved, Boolean bot, String eventEnvelopeId) {
+        this(applyAt, applySource, groupOpenid, joinRequestId, null, null, memberOpenid, username,
+                verifyInfo, invitedBy, autoApproved, bot, eventEnvelopeId);
+    }
+
     @Override
     public String eventId() {
         return eventEnvelopeId;
+    }
+
+    /**
+     * @return 是否带安全提示语
+     */
+    public boolean hasRiskTips() {
+        return riskTips != null && !riskTips.isBlank();
     }
 
     @Override

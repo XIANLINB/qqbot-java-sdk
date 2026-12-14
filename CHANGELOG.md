@@ -2,6 +2,63 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.1.4 — 2026-12-14
+
+本版对齐 QQ 官方 API v2 至 **2026-12-11**，并修正 1.1.x 暴露的频道域、流式消息和上传契约错误。
+旧的公开方法和构造器尽量保留；真正删除旧接口留到 2.0.0。
+
+### 新增
+
+- **群公告列表**：`GET /v2/groups/{group_openid}/announces`，新增 `GroupAnnouncement` /
+  `GroupAnnouncementPage`、`GroupAdminApi.listAnnounces`、`GroupActions.announcements` 与分页迭代。
+  官方标注该接口需白名单（11253），未授权机器人无法真机验证。
+- **4 个群状态/权限事件**：`GROUP_BOT_PROACTIVE_MSG_CHANGE`、`GROUP_BOT_RECV_SCOPE_CHANGE`、
+  `GROUP_MEMBER_ROLE_CHANGE`、`GROUP_BOT_PERMISSION_CHANGE`，包含 EventType/EventCatalog/
+  解码器/Spring 注解/类型化订阅和解析测试。
+- **2026-12-11 字段**：`GroupInfo.owner_openid/owner_union_openid`、
+  `GroupBotState.admin_permissions`、`FileInfo.file_uuid/raw_url`、`BotProfile.bot` 等。
+- **官方二进制直传与 Base64 兼容**：`file_data` 直传（≤5MB）；官方 `files` 接口没有 `base64` 字段，
+  但 SDK 保留 `uploadBase64(byte[]/String)` 方法名和 Base64 上传能力：`byte[]` 按 Base64 编码，
+  `String` 先解码再编码，最终都写入官方 `file_data`；`uploadData(byte[])` 是同一能力的显式入口，
+  超过 5MB 自动走分片上传。
+- **Markdown 校验开关**：`Markdown.of(content, forceVerify)`、`PostMessage.markdown(content, true)`、
+  `OutgoingMessage.markdown(content, true)`。
+- 频道新增 `event_id` 被动回复重载、身份组权限读写、批量禁言、消息频率设置、音频控制、
+  表态分页、`myGuilds` 分页、角色 5 的子频道参数。
+
+### 修复
+
+- **频道契约**：Markdown 改为 `{"markdown":{"content":...}}`；日程改走
+  `/channels/{channel_id}/schedules` 并使用 `{"schedule":...}`、毫秒时间戳；
+  子频道权限改走成员/身份组路径并返回 `ChannelPermissions`；
+  上/下麦改走 `/mic`，`POST /audio` 作为音频控制。
+- **流式消息**：`input_state=10` 与 `input_mode` 解耦；结束片改为合法的 append 增量或
+  replace 全量，修复短文本/整块边界清空或 40007 的问题。
+- **分片上传**：按分片累计前缀计算偏移，修复非整块倍数文件末片错位；分片索引按官方 0 基回退。
+- **网关**：`op=9 Invalid Session` 强制清空 session 并重新 Identify，避免永久 Resume 循环；
+  心跳 ACK 改序号确认，避免 ACK 与发送竞争误判断线。
+- **集群**：Redis 去重/msg_seq/主动配额故障时回退本地内存，事件不再因去重存储故障被静默丢弃。
+- **鉴权**：只对确实失效的 token 失效缓存，保留刷新失败退避，避免旧 token 的 401 清掉新 token。
+- **Spring/Webhook**：事件池拒绝改为抛异常让 Events 同步兜底；CGLIB 代理插件按目标类扫描注解；
+  Webhook 限流移到验签之后并为 429 返回 `Retry-After`。
+- **事件字段**：`C2C_MSG_RECEIVE/REJECT`、`GROUP_MSG_RECEIVE/REJECT`、`FRIEND_ADD`、
+  `GROUP_JOIN_REQUEST`、`GROUP_MEMBER_REMOVE`、`SUBSCRIBE_MESSAGE_STATUS` 按当前官方字段补齐；
+  `GROUP_JOIN_REQUEST` intent 改为 `GROUP_MEMBER_EVENT (1<<24)`。
+- **去重键**：表态事件纳入触发者与表情 id，论坛主题更新优先用信封 `event_id`，避免合法事件被误丢。
+- **频道回复细节**：频道私信引用消息改走 `/dms/{guild_id}/messages`；无可回复 `msg_id/event_id` 时明确报错；
+  补齐 `sendDmArkByEvent`，`ReplyRouter` 不再把私信 Ark 的 `event_id` 误填到 `msg_id`；
+  `muteGuild` 的 `op` 兼容参数标记废弃；批量移除旧重载保留历史字段行为。
+- **Webhook**：op=13 验证增加独立的 60 次/分钟/机器人限流，避免无签名验证被无限触发。
+
+### 测试与文档
+
+- 测试从 252 增至 **341**，新增频道契约、官方事件载荷、流式边界、分片偏移、op=9、
+  Redis 降级、token、Webhook、CGLIB 代理等回归。
+- 群公告列表与 `GroupBotState` 接口需平台白名单（11253）；4 个新群状态事件的真实推送也应在
+  已授权机器人上验证。代码与离线契约测试已加，真机验证需平台审批后再执行。
+- README/SDK-GUIDE 更新事件数 **55 个（53 可订阅）**、频道方法、Base64 上传入口与
+  `GROUP_JOIN_REQUEST` 默认订阅说明；事件池队列满时明确为同步兜底而非丢弃。
+
 ## 1.1.3 — 2026-12-07
 
 ### 修复

@@ -57,7 +57,7 @@ public final class ErrorCodes {
     public static final int APP_PRIVILEGE_DENIED = 11253;
     /** 机器人不是群成员 */
     public static final int BOT_NOT_IN_GROUP = 40054003;
-    /** @全体成员次数超限（每群每天 1 次） */
+    /** {@code @全体成员} 次数超限（每群每天 1 次） */
     public static final int AT_EVERYONE_LIMIT = 304019;
 
     // ---- 素材管理 ----
@@ -100,7 +100,7 @@ public final class ErrorCodes {
         MEDIA,
         /** 互动回调 */
         INTERACTION,
-        /** 频道遗留段（SDK 不提供频道 API，仅用于解释错误） */
+        /** 频道域（频道/子频道/身份组/公告/日程/论坛/音频等） */
         CHANNEL,
         /** 服务端内部错误 */
         SERVER,

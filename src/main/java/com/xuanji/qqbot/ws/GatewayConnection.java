@@ -43,7 +43,10 @@ public final class GatewayConnection implements AutoCloseable {
     private final AtomicLong seq = new AtomicLong(-1);
     private final AtomicReference<String> sessionId = new AtomicReference<>();
     private final AtomicReference<ScheduledFuture<?>> heartbeat = new AtomicReference<>();
-    private final AtomicBoolean ackReceived = new AtomicBoolean(true);
+    /** 已发出的心跳序号；用序号而不是布尔位，避免「发送后置位」覆盖掉提前到达的 ACK。 */
+    private final AtomicLong heartbeatSent = new AtomicLong(0);
+    /** 已被 op=11 确认的心跳序号（ACK 到达时把「已发出的最大值」记为已确认）。 */
+    private final AtomicLong heartbeatAcked = new AtomicLong(0);
     private final AtomicInteger missedAcks = new AtomicInteger(0);
     private final CompletableFuture<Ready> ready = new CompletableFuture<>();
     private final java.util.function.Consumer<Disconnect> onDead;
@@ -150,7 +153,9 @@ public final class GatewayConnection implements AutoCloseable {
                 markDead(WsCloseReason.INVALID_SESSION);
             }
             case 11 -> {
-                ackReceived.set(true);
+                // ACK 里没有回带序号，只能把「此刻已发出的最大序号」记为已确认；
+                // 这样即使 ACK 在 sendText 返回之前到达也不会被后续置位覆盖。
+                heartbeatAcked.set(heartbeatSent.get());
                 missedAcks.set(0);
             }
             default -> log.info("[{}] 收到 WS op={} t={} d={}", botTag(), op, root.path("t").asText(null),
@@ -209,21 +214,24 @@ public final class GatewayConnection implements AutoCloseable {
 
     private void startHeartbeat() {
         cancelTimer(heartbeat);
-        ackReceived.set(true);
+        heartbeatAcked.set(heartbeatSent.get());
         missedAcks.set(0);
         ScheduledFuture<?> task = scheduler.scheduleAtFixedRate(() -> {
             try {
-                if (!ackReceived.get() && missedAcks.incrementAndGet() >= 2) {
-                    log.warn("[{}] 心跳连续未 ACK，判定连接失效", botTag());
-                    markDead(WsCloseReason.HEARTBEAT_TIMEOUT);
-                    return;
-                }
+                // 先登记序号再发送：服务端可能在 sendText 返回之前就回 ACK，
+                // 若发送完成后才置「未确认」，会把这条 ACK 覆盖掉并误判心跳超时。
+                long hbSeq = heartbeatSent.incrementAndGet();
                 long s = seq.get();
                 String payload = s >= 0
                         ? "{\"op\":1,\"d\":" + s + "}"
                         : "{\"op\":1,\"d\":null}";
                 currentWs.sendText(payload, true).join();
-                ackReceived.set(false);
+                if (heartbeatAcked.get() >= hbSeq) {
+                    missedAcks.set(0);
+                } else if (missedAcks.incrementAndGet() >= 2) {
+                    log.warn("[{}] 心跳连续未 ACK，判定连接失效", botTag());
+                    markDead(WsCloseReason.HEARTBEAT_TIMEOUT);
+                }
             } catch (Exception e) {
                 log.warn("[{}] 心跳发送失败: {}", botTag(), e.getMessage());
                 markDead(WsCloseReason.SEND_FAILED);

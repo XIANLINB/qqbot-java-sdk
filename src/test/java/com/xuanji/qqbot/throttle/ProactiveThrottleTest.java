@@ -142,4 +142,42 @@ class ProactiveThrottleTest {
         throttle.reset();
         assertEquals(0, calls[0]);
     }
+
+    /** Redis 故障时主动发送路径不能抛异常：降级到本地计数，配额仍能挡住超额发送。 */
+    @Test
+    void externalStoreFailureFallsBackToLocalCounting() {
+        ProactiveQuotaStore broken = new ProactiveQuotaStore() {
+            @Override
+            public boolean tryAcquire(Scope scope, String openid, long nowMillis, ProactiveLimits limits) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public long retryAfterMillis(Scope scope, String openid, long nowMillis, ProactiveLimits limits) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public int sentToday(Scope scope, String openid) {
+                throw new IllegalStateException("redis down");
+            }
+
+            @Override
+            public void reset() {
+                throw new IllegalStateException("redis down");
+            }
+        };
+        MutableClock clock = new MutableClock();
+        ProactiveThrottle t = new ProactiveThrottle(
+                new ProactiveLimits(2, 100, 0, 0), clock, broken);
+
+        assertTrue(t.tryAcquire(Scope.GROUP, "G1"), "外部存储故障时应降级本地计数");
+        assertTrue(t.tryAcquire(Scope.GROUP, "G1"));
+        assertEquals(2, t.sentToday(Scope.GROUP, "G1"));
+        assertFalse(t.tryAcquire(Scope.GROUP, "G1"), "本地窗口用满后仍要挡住超额发送");
+        assertEquals(60_000L, t.retryAfterMillis(Scope.GROUP, "G1"));
+
+        t.reset(); // 外部存储 reset 失败也不能抛
+        assertEquals(0, t.sentToday(Scope.GROUP, "G1"));
+    }
 }

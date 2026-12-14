@@ -54,6 +54,17 @@ public record OutgoingMessage(
     }
 
     /**
+     * Markdown 消息，可选择图片转存失败时中断发送。
+     *
+     * @param markdown                 Markdown 全文
+     * @param forceVerifyImageResource true=图片转存失败时返回错误且不发送
+     * @return 消息
+     */
+    public static OutgoingMessage markdown(String markdown, boolean forceVerifyImageResource) {
+        return of(PostMessage.markdown(markdown, forceVerifyImageResource));
+    }
+
+    /**
      * 带键盘的 Markdown（群聊/单聊）。
      *
      * @param markdown Markdown 全文
@@ -76,7 +87,7 @@ public record OutgoingMessage(
     }
 
     /**
-     * Ark 结构化卡片（群聊/单聊可发；频道域不支持）。
+     * Ark 结构化卡片（群聊、单聊、频道均可发；频道按 {@code ark} 字段下发）。
      *
      * @param ark Ark
      * @return 消息

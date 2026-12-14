@@ -25,7 +25,7 @@ import java.util.function.Supplier;
  * 重连会重新取 access_token，避免长期运行后凭证过期。
  * <p>
  * 按官方 WebSocket 错误码表决策（见 decide）：
- * 4009/4008 可 Resume；4006/4007/4900~4913 丢弃会话改 Identify；
+ * 4009/4008 可 Resume；op=9（无效会话）/4006/4007/4900~4913 丢弃会话改 Identify；
  * 4914/4915（下架/封禁）及 4001/4002/4010~4014 停止重连。
  */
 public final class GatewaySupervisor implements AutoCloseable {
@@ -151,6 +151,22 @@ public final class GatewaySupervisor implements AutoCloseable {
     }
 
     /**
+     * 按断开原因 + 官方关闭码决策。
+     *
+     * @param reason    本地判定的断开原因
+     * @param closeCode 服务端关闭码，-1 表示无（op7/op9/心跳超时/网络错误）
+     * @return RESUME / IDENTIFY / STOP
+     */
+    static Action decide(WsCloseReason reason, int closeCode) {
+        // op=9 是服务端明确通知「这个 session 作废」，此时没有关闭帧（closeCode=-1），
+        // 若按 -1 → RESUME 就会把同一个 session_id 原样带去 Resume，形成永久 Resume 循环。
+        if (reason == WsCloseReason.INVALID_SESSION) {
+            return Action.IDENTIFY;
+        }
+        return decide(closeCode);
+    }
+
+    /**
      * 按官方 WebSocket 错误码表决策。
      *
      * @param closeCode 服务端关闭码，-1 表示无（op7/op9/心跳超时/网络错误）
@@ -199,20 +215,25 @@ public final class GatewaySupervisor implements AutoCloseable {
     }
 
     /**
-     * 建立首连但不阻塞：失败/超时进入后台退避重试，应用启动不被网络状况拖死。
+     * 建立首连但不阻塞：连接放到重连 worker 后台执行，失败/超时进入退避重试，
+     * 应用启动不会被网络状况拖住。
      *
-     * @return 连接（可能随后就绪）；创建失败返回 null（重连调度已安排）
+     * @return 总是 null（连接由后台 worker 建立，用 {@link #state()} / {@link #info()} 查进度）
      */
     public GatewayConnection startBackground() {
-        try {
-            GatewayConnection conn = connectOnce();
-            awaitReady(conn);
-            return conn;
-        } catch (Exception e) {
-            log.warn("[{}] 首连失败，转入后台重试: {}", botTagBase, e.getMessage());
-            scheduleReconnect();
-            return null;
-        }
+        started = true;
+        reconnectWorker.submit(() -> {
+            try {
+                GatewayConnection conn = connectOnce();
+                awaitReady(conn);
+            } catch (Exception e) {
+                log.warn("[{}] 首连失败，转入后台重试: {}", botTagBase, e.getMessage());
+                if (!closed.get() && !stopped.get()) {
+                    scheduleReconnect();
+                }
+            }
+        });
+        return null;
     }
 
     /** 等待就绪（30s 超时）；成功刷新 session，失败标记连接死亡并触发重连调度。 */
@@ -246,6 +267,9 @@ public final class GatewaySupervisor implements AutoCloseable {
     }
 
     private GatewayConnection connectOnce() {
+        if (closed.get() || stopped.get()) {
+            throw new com.xuanji.qqbot.exception.QqBotException("网关已关闭，取消建连");
+        }
         started = true;
         String url = GatewayConnection.resolveUrl(gatewayApi);
         GatewayConnection.SessionState restore = session.get();
@@ -255,6 +279,11 @@ public final class GatewaySupervisor implements AutoCloseable {
                 url, tokenSupplier.get(), intents, events, shard, canResume ? restore : null,
                 botTagBase, wsClient, this::onDead
         );
+        if (closed.get() || stopped.get()) {
+            // close() 在握手期间发生：不要把这个已建立的连接登记成孤儿。
+            conn.close();
+            throw new com.xuanji.qqbot.exception.QqBotException("网关已关闭，放弃握手完成的连接");
+        }
         current.set(conn);
         return conn;
     }
@@ -291,7 +320,7 @@ public final class GatewaySupervisor implements AutoCloseable {
                 return;
             }
         }
-        Action action = decide(d.closeCode());
+        Action action = decide(d.reason(), d.closeCode());
         if (action == Action.STOP) {
             stopped.set(true);
             SdkLog.of(log, LogDomain.WS, botTagBase, logConfig)
@@ -302,8 +331,12 @@ public final class GatewaySupervisor implements AutoCloseable {
             return;
         }
         if (action == Action.IDENTIFY) {
-            log.warn("[{}] close={} {}，丢弃会话，重连后重新 Identify",
-                    botTagBase, d.closeCode(), describe(d.closeCode()));
+            if (d.reason() == WsCloseReason.INVALID_SESSION) {
+                log.warn("[{}] op=9 会话无效，丢弃 session_id，重连后重新 Identify", botTagBase);
+            } else {
+                log.warn("[{}] close={} {}，丢弃会话，重连后重新 Identify",
+                        botTagBase, d.closeCode(), describe(d.closeCode()));
+            }
         }
         session.set(sessionAfterClose(action, session.get(), current.get()));
         scheduleReconnect();

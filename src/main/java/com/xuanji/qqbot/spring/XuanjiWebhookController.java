@@ -21,11 +21,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * HTTP 挂载由 {@code XuanjiWebhookAutoConfiguration} 按每台 webhook 机器人的回调路径注册；
  * 处理时按 {@code X-Bot-Appid} 请求头定位机器人（验签用其 secret、事件投递到其总线）；
  * 头缺失且仅配置一个 webhook 机器人时自动使用它。
+ * <p>
+ * 校验顺序：HTTP 形状 → 定位机器人 → op=13 验证 → Ed25519 验签 → 本地限流 → 分发。
+ * 普通事件限流刻意排在验签之后，未认证流量（扫描器、伪造回调）因此无法挤占真实回调的配额；
+ * op=13 本身无签名，另有固定的 60/min 每机器人验证限流；触发限流时回 429 并带 {@code Retry-After}。
  */
 public class XuanjiWebhookController {
     private static final Logger log = LoggerFactory.getLogger(XuanjiWebhookController.class);
     /** 回调请求体上限：平台事件报文远小于该值，超过即拒绝，避免未认证请求打满堆。 */
     private static final int MAX_BODY_BYTES = 1024 * 1024;
+    /** op=13 无签名回调验证的固定上限（每机器人每分钟），防止被无限触发签名。 */
+    private static final int VALIDATION_RATE_QPM = 60;
 
     private final BotRegistry registry;
     private final boolean allowValidation;
@@ -36,6 +42,8 @@ public class XuanjiWebhookController {
     private final com.xuanji.qqbot.webhook.ReplayStore replayStore;
     private final Map<String, WebhookCodec> codecs = new ConcurrentHashMap<>();
     private final Map<String, java.util.Deque<Long>> rateBuckets = new ConcurrentHashMap<>();
+    /** op=13 验证专用限流，与普通事件限流分开，避免未签名验证请求消耗事件配额。 */
+    private final Map<String, java.util.Deque<Long>> validationBuckets = new ConcurrentHashMap<>();
 
     /**
      * @param registry        多机器人注册表
@@ -119,11 +127,6 @@ public class XuanjiWebhookController {
         }
         WebhookCodec codec = codecs.computeIfAbsent(entry.appId(),
                 k -> WebhookCodec.of(entry.appSecret(), replayStore));
-        if (!rateAllowed(entry.appId())) {
-            log.warn("[{}][webhook] 回调超过本地限流 {} qpm", entry.tag(), rateLimitQpm);
-            response.setStatus(429);
-            return;
-        }
 
         // op=13 回调地址验证：
         //   1. 必须显式带 X-Bot-Appid（官方请求一定带），不能靠"仅一台 webhook"兜底；
@@ -138,6 +141,12 @@ public class XuanjiWebhookController {
             if (!allowValidation) {
                 log.warn("[{}][webhook] op=13 已关闭（xuanji.webhook.allow-validation=false）", entry.tag());
                 response.setStatus(403);
+                return;
+            }
+            if (!validationRateAllowed(entry.appId())) {
+                log.warn("[{}][webhook] op=13 验证超过本地限流 {} qpm", entry.tag(), VALIDATION_RATE_QPM);
+                response.setHeader("Retry-After", "60");
+                response.setStatus(429);
                 return;
             }
             Map<String, String> resp;
@@ -156,6 +165,15 @@ public class XuanjiWebhookController {
         if (!codec.verifyOnce(signature, timestamp, rawBody)) {
             log.warn("[{}][webhook] 验签失败或重放 path={}", entry.tag(), request.getRequestURI());
             response.setStatus(401);
+            return;
+        }
+        // 限流放在验签之后：未认证流量（扫描器、伪造回调）不能挤掉真实回调的配额
+        if (!rateAllowed(entry.appId())) {
+            long retryAfterSeconds = rateRetryAfterSeconds(entry.appId());
+            log.warn("[{}][webhook] 回调超过本地限流 {} qpm，{}s 后重试",
+                    entry.tag(), rateLimitQpm, retryAfterSeconds);
+            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
+            response.setStatus(429);
             return;
         }
         // 分发到该机器人自己的事件总线（原始报文统一在 Events 打印，受 logRawPayload 控制）
@@ -187,6 +205,43 @@ public class XuanjiWebhookController {
             }
             window.addLast(now);
             return true;
+        }
+    }
+
+    /** op=13 是无签名验证分支，固定 60/min 每机器人，避免被无限触发 Ed25519 签名。 */
+    private boolean validationRateAllowed(String appId) {
+        long now = System.currentTimeMillis();
+        long cutoff = now - 60_000L;
+        java.util.Deque<Long> window = validationBuckets.computeIfAbsent(appId,
+                k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && window.peekFirst() <= cutoff) {
+                window.pollFirst();
+            }
+            if (window.size() >= VALIDATION_RATE_QPM) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
+    }
+
+    /** 429 的 Retry-After：窗口最老一条滑出后就能再发，至少 1 秒。 */
+    private long rateRetryAfterSeconds(String appId) {
+        if (rateLimitQpm <= 0) {
+            return 0L;
+        }
+        java.util.Deque<Long> window = rateBuckets.get(appId);
+        if (window == null) {
+            return 1L;
+        }
+        synchronized (window) {
+            Long oldest = window.peekFirst();
+            if (oldest == null) {
+                return 1L;
+            }
+            long waitMs = oldest + 60_000L - System.currentTimeMillis();
+            return Math.max(1L, (waitMs + 999L) / 1000L);
         }
     }
 

@@ -1,6 +1,6 @@
 # qqbot-java-sdk 完全指南
 
-> 适用版本：**1.1.3**（JDK 17+；1.1.3 修复素材管理 ETag 引号问题）
+> 适用版本：**1.1.4**（JDK 17+；2026-12-14 对齐官方 API v2 至 2026-12-11）
 >
 > 目标：从整体结构、核心类、方法、收发流程，到实际接入方式，完整说明这个 SDK。
 
@@ -36,7 +36,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.3</version>
+    <version>1.1.4</version>
 </dependency>
 ```
 
@@ -55,7 +55,7 @@
 
 ## 3. 目录与分层
 
-源码约 **211 个主源文件、51 个测试源文件**。
+源码约 **222 个主源文件、59 个测试源文件**。
 
 ```text
 com.xuanji.qqbot
@@ -115,13 +115,13 @@ shard            [0,1]
 
 | 类 | 方法数 | 负责 |
 |---|---:|---|
-| `ChannelApi` | 72 | 频道/子频道、消息、成员、身份组、权限、公告、精华、表态、日程、私信、论坛、音频、API 权限 |
+| `ChannelApi` | 103 | 频道/子频道、消息、成员、身份组、权限、公告、精华、表态、日程、私信、论坛、音频、API 权限 |
 | `MenuPanelApi` | 21 | 菜单、指令面板、投放、分享链接 |
-| `GroupAdminApi` | 21 | 群信息/成员/黑名单/禁言/入群申请/审批 |
-| `MessageApi` | 15 | 单聊/群聊消息、流式、撤回、上传 |
-| `MediaApi` | 9 | URL/base64/本地文件/分片上传 |
+| `GroupAdminApi` | 25 | 群信息/成员/黑名单/禁言/入群申请/审批 |
+| `MessageApi` | 17 | 单聊/群聊消息、流式、撤回、上传 |
+| `MediaApi` | 11 | URL / Base64（`uploadBase64`，走 `file_data`）/ 本地文件 / 分片上传 |
 | `JoinApprovalStrategyApi` | 9 | 入群自动审批策略 |
-| `GatewayApi` | 7 | 网关地址、分片、机器人详情 |
+| `GatewayApi` | 8 | 网关地址、分片、机器人详情 |
 | `InteractionApi` | 3 | 按钮互动响应 |
 | `UserApi` | 1 | 用户信息 |
 
@@ -143,8 +143,8 @@ shard            [0,1]
 | 类 | 作用 |
 |---|---|
 | `Event` | 事件根接口：`eventId/type/messageId/groupOpenid/userOpenid/memberOpenid/channelId/guildId/authorId` |
-| `EventType` | 51 个事件名常量 |
-| `EventCatalog` | 51 个描述符（49 可订阅 + READY/RESUMED） |
+| `EventType` | 55 个事件名常量 |
+| `EventCatalog` | 55 个描述符（53 可订阅 + READY/RESUMED） |
 | `Events` | 事件总线：`on/onC2cMessageCreate/onGroupAt.../onAny/dispatch/dispatchEnvelope/interceptors/awaitIdle` |
 | `Subscriptions` | 本地事件开关：`list/get/enable/disable/enableAll/disableAll/shouldProcess` |
 | `Intents` | 协议级位标记：`recommended/groupC2cAndInteraction/allSupported/defaultOpen/needsApplication` |
@@ -357,7 +357,7 @@ GatewayConnection
   → EventDecoder
   → EventDeduplicator
   → Subscriptions.shouldProcess
-  → eventExecutor（默认 8 线程，有界队列）
+  → eventExecutor（Spring 默认 8 线程有界队列；纯 Java 默认同步执行）
   → EventInterceptor.before
   → listener
   → EventInterceptor.after / onError
@@ -418,7 +418,7 @@ Spring 会：
 
 ### 7.3 注解表
 
-`@Xuanji`、`@C2cMessageCreateEvent`、`@GroupAtMessageCreateEvent`、`@GroupMessageCreateEvent`、`@GroupAddRobotEvent`、`@GroupDelRobotEvent`、`@GroupMemberAddEvent`、`@GroupMemberRemoveEvent`、`@GroupMsgReceiveEvent`、`@GroupMsgRejectEvent`、`@C2cMsgReceiveEvent`、`@C2cMsgRejectEvent`、`@FriendAddEvent`、`@FriendDelEvent`、`@GroupJoinRequestEvent`、`@SubscribeMessageStatusEvent`、`@InteractionCreateEvent`、`@AnyEvent`、`@AudioOrLiveChannelMemberEvent`、`@XuanjiListener`、`@Command`、`@Order`。
+`@Xuanji`、`@C2cMessageCreateEvent`、`@GroupAtMessageCreateEvent`、`@GroupMessageCreateEvent`、`@GroupAddRobotEvent`、`@GroupDelRobotEvent`、`@GroupMemberAddEvent`、`@GroupMemberRemoveEvent`、`@GroupMsgReceiveEvent`、`@GroupMsgRejectEvent`、`@C2cMsgReceiveEvent`、`@C2cMsgRejectEvent`、`@FriendAddEvent`、`@FriendDelEvent`、`@GroupJoinRequestEvent`、`@SubscribeMessageStatusEvent`、`@InteractionCreateEvent`、`@AnyEvent`、`@ChannelMessageDeleteEvent`、`@AudioOrLiveChannelMemberEvent`、`@XuanjiListener`、`@Command`、`@Order`。
 
 `@Command`：
 
@@ -433,10 +433,10 @@ Spring 会：
 
 ### 7.4 事件目录
 
-51 个常量 / 49 个可订阅。分组：
+55 个常量 / 53 个可订阅。分组：
 
 - 单聊：C2C_MESSAGE_CREATE、FRIEND_ADD/DEL、C2C_MSG_RECEIVE/REJECT
-- 群聊：GROUP_AT_MESSAGE_CREATE、GROUP_MESSAGE_CREATE、GROUP_ADD/DEL_ROBOT、GROUP_MEMBER_ADD/REMOVE、GROUP_MSG_RECEIVE/REJECT、SUBSCRIBE_MESSAGE_STATUS、GROUP_JOIN_REQUEST
+- 群聊：GROUP_AT_MESSAGE_CREATE、GROUP_MESSAGE_CREATE、GROUP_ADD/DEL_ROBOT、GROUP_MEMBER_ADD/REMOVE、GROUP_MSG_RECEIVE/REJECT、SUBSCRIBE_MESSAGE_STATUS、GROUP_JOIN_REQUEST、GROUP_BOT_PROACTIVE_MSG_CHANGE、GROUP_BOT_RECV_SCOPE_CHANGE、GROUP_MEMBER_ROLE_CHANGE、GROUP_BOT_PERMISSION_CHANGE
 - 互动：INTERACTION_CREATE
 - 频道：AT/MESSAGE/DIRECT_MESSAGE_CREATE、DELETE、GUILD/CHANNEL 生命周期、GUILD_MEMBER、REACTION
 - 论坛：FORUM_THREAD/POST/REPLY/AUDIT
@@ -502,6 +502,9 @@ bot.messaging().proactiveGroupMedia(gid, fileInfo);
 | 输入中 | `typingC2c` | — |
 | 流式（单聊） | `stream*` | — |
 
+> Markdown 的 `force_verify_image_resource` 可用 `PostMessage.markdown(content, true)` /
+> `OutgoingMessage.markdown(content, true)` 设置；默认 false。
+
 ### 8.4 其它回复能力
 
 ```java
@@ -537,7 +540,8 @@ bot.groups().replyMedia(event, info.fileInfo());
 `MediaApi`：
 
 - `uploadUrl`
-- `uploadBase64(byte[]/String)`
+- `uploadData(byte[])`：官方 `file_data` 二进制直传（≤5MB）
+- `uploadBase64(byte[]/String)`：Base64 上传兼容入口，内部走 `uploadData`/`file_data`
 - `uploadFile(Path)`
 - `uploadChunked(Path)`
 - `uploadChunkedBytes`
@@ -577,6 +581,7 @@ bot.groups().joinRequests(gid, cursor, 20);
 bot.groups().approveJoinRequest(gid, memberOpenid, requestId);
 bot.groups().declineJoinRequest(gid, memberOpenid, requestId, "原因", false);
 bot.groups().joinApproval().listStrategies(cursor, 20);
+bot.groups().announcements(gid); // 群公告列表，需白名单；limit 默认 10/最大 50
 ```
 
 底层：`bot.groups().api()`。
@@ -763,7 +768,7 @@ bot.proactiveMsgGroup("G1", "hi");
 
 ## 16. 常见坑
 
-1. **群成员进/退事件要单独加 `GROUP_MEMBER_EVENT`**，默认推荐集合没有。
+1. **群成员进/退事件与 `GROUP_JOIN_REQUEST` 要单独加 `GROUP_MEMBER_EVENT`**，默认推荐集合没有；群公告接口需要白名单，未授权会返回 11253。
 2. `GROUP_MESSAGE_CREATE` 需要全量消息权限；没有时只能用 `GROUP_AT_MESSAGE_CREATE`。
 3. `msg_id` 群 60 分钟/5 次（管理员 50）；单聊 60 分钟/4 次；频道 5 分钟。
 4. 同一 `msg_id` 多次回复必须递增 `msg_seq`；用 `bot.reply` 自动处理。

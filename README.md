@@ -22,7 +22,7 @@
 **凭什么选它**
 
 - **只依赖 3 个库**（Jackson、slf4j、BouncyCastle），Spring 相关全部 `optional`，纯 Java 工程也能直接用
-- **机器人域覆盖 95%**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、51 类事件
+- **核心域完整**：群/单聊消息全类型、流式、素材管理、群管理全套、菜单与指令面板、55 类事件
 - **排错不用猜**：内置 300 条官方错误码 + 中文修复建议；全链路 `[IN]/[OUT]/[SLOW]` 日志带耗时；`PermissionException` 直接告诉你缺哪个权限
 - **断线自愈**：Resume 补发遗漏事件，按官方 close code 决策「续传 / 重鉴权 / 停机」，状态与原因可查
 
@@ -97,11 +97,11 @@ Bot.start(System.getenv("QQBOT_APP_ID"), System.getenv("QQBOT_APP_SECRET"))
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.3</version>
+    <version>1.1.4</version>
 </dependency>
 ```
 
-> 1.1.3 已发布到 Maven Central；直接使用上面的依赖即可。
+> 1.1.4 已发布到 Maven Central，可直接使用上述依赖。
 
 ## 快速开始
 
@@ -303,16 +303,20 @@ public void onNoAt(GroupMessageCreate msg) {
 | 群聊消息 | ✅ | 文本 / Markdown / 富媒体 / 图文卡片 / Ark / 引用 / 撤回 |
 | 单聊消息 | ✅ | 同上 + 流式 / 输入中 / 互动召回 |
 | 跨场景 | ✅ | 群消息 `msg_id` 私聊回复发送者 |
-| 富媒体 | ✅ | URL / base64 / 分片上传，独立超时与重试 |
+| 富媒体 | ✅ | URL / Base64（`uploadBase64`，走官方 `file_data`）/ 分片上传，独立超时与重试 |
 | 素材管理 | ✅ | `qqbot-media://` 引用（10MB、100 张、90 天滑动） |
-| 群管理 | ✅ | 信息 / 成员 / 黑名单 / 禁言 / 入群申请与审批 / 自动审批策略 |
+| 群管理 | ✅ | 信息 / 成员 / 黑名单 / 禁言 / 入群申请与审批 / 自动审批策略 / 群公告列表（需白名单） |
 | 菜单与面板 | ✅ | 自定义菜单、指令面板 CRUD 与投放 |
 | 机器人信息 | ✅ | 详情 / 分享链接 / 用户信息 |
-| 事件 | ✅ | 51 类事件（49 可订阅）+ 目录 + 运行时订阅 |
+| 事件 | ✅ | 55 类事件（53 可订阅）+ 目录 + 运行时订阅 |
 | WebSocket | ✅ | 心跳、Resume、分片、close code 决策、状态快照 |
 | Webhook | ✅ | Ed25519 验签、op=13、op=12 ACK |
 | 错误码 | ✅ | 300 条 + 中文建议 + 异常分型 |
-| **频道域**（guild/channel） | ✅ 新增 | 频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频，见 `bot.channel()` |
+| **频道域**（guild/channel） | ✅ 已对齐 2026-12 文档 | 频道 / 子频道 / 消息 / 成员 / 身份组 / 权限 / 公告 / 精华 / 日程 / 表态 / 私信 / 论坛 / 音频，见 `bot.channels()` |
+
+> **Base64 上传入口保留**：官方 `files` 接口没有 `base64` 字段，二进制直传字段是 `file_data`
+> （内容为 Base64 字符串）。SDK 的 `uploadBase64(byte[]/String)` 方法名和用法不变，内部仍按
+> Base64 写入 `file_data`；`uploadData(...)` 是同一能力的显式命名。≤5MB 直传，超过自动走分片上传。
 
 ## 事件与订阅
 
@@ -329,6 +333,8 @@ bots:
 > `FORUMS_EVENT`、`AUDIO_ACTION`、`MESSAGE_AUDIT` 等），避免新机器人一启动就 4014。
 > 需要全部已知位时，用 `subscribe-all: false` + `events` 显式列出；事件名拼错会启动失败（不再回退到全部）。
 > 若群/单聊位未获授权，网关仍会 4014，SDK 会降级为官方默认开放位并 WARN，此时群消息不会推送。
+>
+> **群成员/入群申请**：`recommended()` 刻意不含 `GROUP_MEMBER_EVENT (1<<24)`，群成员进/退和 `GROUP_JOIN_REQUEST` 需要显式加入该 intent；不要为了“全开”强行把私域位塞进默认值。
 
 ```java
 // 查看全部事件：事件名 / 中文名 / intent / 可订阅 / 是否启用
@@ -343,7 +349,7 @@ bot.subscriptions().enableAll();
 long bits = bot.intents();
 ```
 
-可选 intent：`GROUP_AND_C2C_EVENT`、`GROUP_MEMBER_EVENT`（**群成员事件是独立 intent，最容易漏**）、`INTERACTION`、`PUBLIC_GUILD_MESSAGES` 等。名称大小写不敏感，`-`/空格均可；未知名称会 WARN 并兜底为「订阅全部」。
+可选 intent：`GROUP_AND_C2C_EVENT`、`GROUP_MEMBER_EVENT`（**群成员事件与入群申请是独立 intent，最容易漏**）、`INTERACTION`、`PUBLIC_GUILD_MESSAGES` 等。名称大小写不敏感，`-`/空格均可；未知名称会在启动期失败，不会回退到「订阅全部」。
 
 注解一览见 [注解表](#注解表)，事件字段见 [SDK 完全指南](SDK-GUIDE.md)。
 
@@ -375,7 +381,7 @@ long bits = bot.intents();
 | `xuanji.webhook.require-json-content-type` | `true` | 是否要求 `application/json` |
 | `xuanji.webhook.require-callback-ua` | `false` | 是否要求 `User-Agent: QQBot-Callback` |
 | `xuanji.event.pool-size` | `8` | 共享事件池线程数；`0`=收包线程同步执行 |
-| `xuanji.event.queue-capacity` | `2000` | 排队上限，满则丢弃并告警 |
+| `xuanji.event.queue-capacity` | `2000` | 排队上限；满则回退到收包线程同步执行并告警，不丢事件 |
 | `xuanji.media.connect-timeout` | `60s` | 富媒体上传连接超时 |
 | `xuanji.media.request-timeout` | `60s` | 富媒体上传请求超时 |
 | `xuanji.media.retry` | `1` | 网络类失败重试次数（业务错误不重试） |
@@ -488,8 +494,9 @@ Markdown / 文本内可嵌入：
 | `passiveMsgGroupWithReference(...)` | 引用回复 |
 | `respondInteraction(id/event, code)` | 响应按钮互动（3 秒内） |
 | `groups().api()` | 群管理底层 API |
+| `groups().announcements(gid)` | 群公告列表（需平台白名单） |
 | `c2c()` | 单聊场景（发送/回复/输入中/撤回） |
-| `channel()` | 频道域（频道/子频道/消息/成员/身份组/权限/公告/精华/日程/表态/私信/论坛/音频） |
+| `channels()` | 频道域（频道/子频道/消息/成员/身份组/权限/公告/精华/日程/表态/私信/论坛/音频） |
 | `async()` | 异步门面（CompletableFuture），适合并行编排 |
 | `joinApproval()` | 入群自动审批策略 |
 | `menuPanel()` | 自定义菜单、指令面板 |
@@ -520,6 +527,7 @@ Markdown / 文本内可嵌入：
 | `@SubscribeMessageStatusEvent` | 订阅消息授权变更 |
 | `@InteractionCreateEvent` | 按钮等互动回调 |
 | `@AnyEvent` | 接收全部事件，自行按 `event.type()` 细分 |
+| `@ChannelMessageDeleteEvent` | 频道消息删除（MESSAGE_DELETE / PUBLIC_MESSAGE_DELETE / DIRECT_MESSAGE_DELETE） |
 | `@AudioOrLiveChannelMemberEvent` | 音视频/直播子频道成员进出 |
 | `@XuanjiListener("事件名")` | 旧版事件名绑定（仍可用；新代码建议用上面的具体注解） |
 | `@Command` | 内容过滤与 @ 语义：`type`（默认 EXACT，可 PREFIX/SUFFIX/REGEX）、`at`（REQUIRED/ANY/NOT） |
@@ -533,9 +541,9 @@ Markdown / 文本内可嵌入：
 - **结构化日志可选**：`SdkLog.setSink(...)` 或 `Bot.builder().logSink(...)`，实现须非阻塞
 - WebSocket 断线自动重连：优先 Resume 补发遗漏事件；按官方错误码表决策（连接过期续传 / 会话失效重鉴权 / 下架封禁停止重连并告警）
 - 心跳超时自动判死重连；重连退避 1s→60s 带抖动
-- 事件重复推送按 messageId 去重
+- 事件重复推送按「事件类型 + messageId/eventId」去重，表态事件还带触发者；语义为 at-most-once（handler 失败不自动重放）
 - Webhook：Ed25519 验签失败返回 401，`X-Bot-Appid` 路由；op=13 只接受安全格式的 `plain_token` 与新鲜 `event_ts`，配置完成后建议 `xuanji.webhook.allow-validation: false`
-- 事件回调默认运行在 SDK 线程池（`xuanji.event.pool-size`，默认 8，有界队列），慢 handler 不阻塞收包
+- **Spring 装配下**事件回调默认运行在有界线程池（`xuanji.event.pool-size`，默认 8，队列 2000），慢 handler 不阻塞收包；队列满时会回退到收包线程同步执行并告警，保证事件不丢；纯 Java 默认在收包线程同步执行，可用 `QqBotOptions.eventExecutor` 显式传入线程池
 - access_token 自动刷新；刷新瞬时失败且旧 token 未真过期时继续复用
 
 ## 响应解析约定

@@ -40,7 +40,24 @@ public final class ChannelApi {
      * @return 频道列表
      */
     public List<ChannelModels.Guild> myGuilds() {
-        return list("/users/@me/guilds", ChannelModels.Guild.class);
+        return myGuilds(null, null, null);
+    }
+
+    /**
+     * 分页获取机器人加入的频道列表。
+     *
+     * @param before 上一页边界，可 null
+     * @param after  下一页边界，可 null
+     * @param limit  单页数量，官方默认/最大均为 100，可 null
+     * @return 频道列表
+     */
+    public List<ChannelModels.Guild> myGuilds(String before, String after, Integer limit) {
+        StringBuilder q = new StringBuilder();
+        appendQuery(q, "before", before);
+        appendQuery(q, "after", after);
+        appendQuery(q, "limit", limit);
+        String path = "/users/@me/guilds";
+        return list(q.isEmpty() ? path : path + "?" + q, ChannelModels.Guild.class);
     }
 
     /**
@@ -89,6 +106,17 @@ public final class ChannelApi {
                                                String parentId, Integer position) {
         Map<String, Object> body = map("name", name, "type", type,
                 "parent_id", parentId, "position", position);
+        return createChannel(guildId, body);
+    }
+
+    /**
+     * 创建子频道（完整请求体，支持 sub_type/private_type/private_user_ids 等官方字段）。
+     *
+     * @param guildId 频道 ID
+     * @param body    请求体
+     * @return 新建的子频道
+     */
+    public ChannelModels.Channel createChannel(String guildId, Map<String, Object> body) {
         return api.post("/guilds/" + enc(guildId) + "/channels", body, ChannelModels.Channel.class);
     }
 
@@ -127,6 +155,18 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送子频道文本，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId 子频道 ID
+     * @param content   文本
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendTextByEvent(String channelId, String content, String eventId) {
+        return sendMessage(channelId, map("content", content, "event_id", eventId));
+    }
+
+    /**
      * 强类型入口：发送子频道文本。
      *
      * @param channelId 子频道 ID
@@ -150,7 +190,19 @@ public final class ChannelApi {
      * @return 消息
      */
     public ChannelModels.ChannelMessage sendMarkdown(String channelId, String markdown, String msgId) {
-        return sendMessage(channelId, map("markdown", markdown, "msg_id", msgId));
+        return sendMessage(channelId, map("markdown", markdownPayload(markdown), "msg_id", msgId));
+    }
+
+    /**
+     * 发送子频道 Markdown，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId 子频道 ID
+     * @param markdown  Markdown 正文
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendMarkdownByEvent(String channelId, String markdown, String eventId) {
+        return sendMessage(channelId, map("markdown", markdownPayload(markdown), "event_id", eventId));
     }
 
     /**
@@ -169,6 +221,18 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送子频道图片，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId 子频道 ID
+     * @param imageUrl  公网图片地址
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendImageByEvent(String channelId, String imageUrl, String eventId) {
+        return sendMessage(channelId, map("image", imageUrl, "event_id", eventId));
+    }
+
+    /**
      * 发送频道 Ark 消息（原始 Ark 对象）。
      *
      * @param channelId 子频道
@@ -178,6 +242,18 @@ public final class ChannelApi {
      */
     public ChannelModels.ChannelMessage sendArk(String channelId, Object ark, String msgId) {
         return sendMessage(channelId, map("ark", ark, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道 Ark，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId 子频道
+     * @param ark       Ark
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendArkByEvent(String channelId, Object ark, String eventId) {
+        return sendMessage(channelId, map("ark", ark, "event_id", eventId));
     }
 
     /**
@@ -196,6 +272,21 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送频道引用消息，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId          子频道
+     * @param content            文本
+     * @param referenceMessageId 被引用消息 id
+     * @param eventId            事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendReferenceByEvent(String channelId, String content,
+                                                             String referenceMessageId, String eventId) {
+        return sendMessage(channelId, map("content", content,
+                "message_reference", Map.of("message_id", referenceMessageId), "event_id", eventId));
+    }
+
+    /**
      * 发送频道私信图片消息。
      *
      * @param dmGuildId 私信会话 guild_id
@@ -204,8 +295,19 @@ public final class ChannelApi {
      * @return 消息
      */
     public ChannelModels.ChannelMessage sendDmImage(String dmGuildId, String imageUrl, String msgId) {
-        return api.post("/dms/" + enc(dmGuildId) + "/messages",
-                map("image", imageUrl, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+        return sendDmMessage(dmGuildId, map("image", imageUrl, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信图片，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param imageUrl  图片 URL
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmImageByEvent(String dmGuildId, String imageUrl, String eventId) {
+        return sendDmMessage(dmGuildId, map("image", imageUrl, "event_id", eventId));
     }
 
     /**
@@ -222,6 +324,20 @@ public final class ChannelApi {
     }
 
     /**
+     * 发送频道 Embed，以事件信封 id 作为被动回复依据。
+     *
+     * @param channelId 子频道
+     * @param embed     Embed
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendEmbedByEvent(String channelId,
+                                                         com.xuanji.qqbot.model.channel.Embed embed,
+                                                         String eventId) {
+        return sendMessage(channelId, map("embed", embed, "event_id", eventId));
+    }
+
+    /**
      * 发送频道私信 Embed 消息。
      *
      * @param dmGuildId 私信会话 guild_id
@@ -231,8 +347,21 @@ public final class ChannelApi {
      */
     public ChannelModels.ChannelMessage sendDmEmbed(String dmGuildId,
                                                     com.xuanji.qqbot.model.channel.Embed embed, String msgId) {
-        return api.post("/dms/" + enc(dmGuildId) + "/messages",
-                map("embed", embed, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+        return sendDmMessage(dmGuildId, map("embed", embed, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信 Embed，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param embed     Embed
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmEmbedByEvent(String dmGuildId,
+                                                           com.xuanji.qqbot.model.channel.Embed embed,
+                                                           String eventId) {
+        return sendDmMessage(dmGuildId, map("embed", embed, "event_id", eventId));
     }
 
     /**
@@ -347,11 +476,32 @@ public final class ChannelApi {
      * @param addBlacklist 是否同时加入黑名单，可 null
      */
     public void removeMember(String guildId, String userId, Boolean addBlacklist) {
+        removeMember(guildId, userId, addBlacklist, null);
+    }
+
+    /**
+     * 删除频道成员。
+     *
+     * @param guildId              频道 ID
+     * @param userId               用户 ID
+     * @param addBlacklist         是否同时加入频道黑名单
+     * @param deleteHistoryMsgDays 撤回该成员消息的时间范围，仅支持 3/7/15/30；-1 全部；0/null 不撤回
+     */
+    public void removeMember(String guildId, String userId, Boolean addBlacklist,
+                             Integer deleteHistoryMsgDays) {
         String path = "/guilds/" + enc(guildId) + "/members/" + enc(userId);
-        if (addBlacklist != null) {
-            path += "?add_blacklist=" + addBlacklist;
+        Object body = null;
+        if (addBlacklist != null || deleteHistoryMsgDays != null) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            if (addBlacklist != null) {
+                m.put("add_blacklist", addBlacklist);
+            }
+            if (deleteHistoryMsgDays != null) {
+                m.put("delete_history_msg_days", deleteHistoryMsgDays);
+            }
+            body = m;
         }
-        api.delete(path, Void.class);
+        api.exchange("DELETE", path, body, Void.class);
     }
 
     /**
@@ -387,7 +537,8 @@ public final class ChannelApi {
      * @return 新建身份组
      */
     public ChannelModels.Role createRole(String guildId, Map<String, Object> body) {
-        return api.post("/guilds/" + enc(guildId) + "/roles", body, ChannelModels.Role.class);
+        JsonNode node = api.post("/guilds/" + enc(guildId) + "/roles", body, JsonNode.class);
+        return parseRole(node, null);
     }
 
     /**
@@ -399,7 +550,8 @@ public final class ChannelApi {
      * @return 修改后的身份组
      */
     public ChannelModels.Role updateRole(String guildId, String roleId, Map<String, Object> body) {
-        return api.patch("/guilds/" + enc(guildId) + "/roles/" + enc(roleId), body, ChannelModels.Role.class);
+        JsonNode node = api.patch("/guilds/" + enc(guildId) + "/roles/" + enc(roleId), body, JsonNode.class);
+        return parseRole(node, roleId);
     }
 
     /**
@@ -425,6 +577,21 @@ public final class ChannelApi {
     }
 
     /**
+     * 添加身份组成员；身份组 5（子频道管理员）需要指定 channelId。
+     *
+     * @param guildId   频道 ID
+     * @param userId    用户 ID
+     * @param roleId    身份组 ID
+     * @param channelId 子频道 ID；可为 null
+     */
+    public void addMemberRole(String guildId, String userId, String roleId, String channelId) {
+        Object body = channelId == null || channelId.isBlank()
+                ? null : Map.of("channel", Map.of("id", channelId));
+        api.put("/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/roles/" + enc(roleId),
+                body, Void.class);
+    }
+
+    /**
      * 移除成员身份组。
      *
      * @param guildId 频道 ID
@@ -436,12 +603,28 @@ public final class ChannelApi {
     }
 
     /**
+     * 移除身份组成员；身份组 5（子频道管理员）需要指定 channelId。
+     *
+     * @param guildId   频道 ID
+     * @param userId    用户 ID
+     * @param roleId    身份组 ID
+     * @param channelId 子频道 ID；可为 null
+     */
+    public void removeMemberRole(String guildId, String userId, String roleId, String channelId) {
+        String path = "/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/roles/" + enc(roleId);
+        Object body = channelId == null || channelId.isBlank()
+                ? null : Map.of("channel", Map.of("id", channelId));
+        api.exchange("DELETE", path, body, Void.class);
+    }
+
+    /**
      * 获取成员身上的身份组。
      *
      * @param guildId 频道 ID
      * @param userId  user_id
      * @return 身份组列表
      */
+    @Deprecated
     public List<ChannelModels.Role> memberRoles(String guildId, String userId) {
         return list("/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/roles",
                 ChannelModels.Role.class);
@@ -474,9 +657,39 @@ public final class ChannelApi {
      * @param id        user_id 或 role_id
      * @return 权限覆盖
      */
+    /**
+     * @deprecated 语义有歧义；成员用 {@link #userPermission(String, String)}，身份组用
+     * {@link #rolePermission(String, String)}。
+     */
+    @Deprecated
     public ChannelModels.PermissionOverwrite channelPermission(String channelId, String id) {
-        return api.get("/channels/" + enc(channelId) + "/permissions/" + enc(id),
-                ChannelModels.PermissionOverwrite.class);
+        ChannelModels.ChannelPermissions p = userPermission(channelId, id);
+        return new ChannelModels.PermissionOverwrite(id, channelId, 0,
+                p == null ? null : p.permissions(), null);
+    }
+
+    /**
+     * 获取子频道用户权限。
+     *
+     * @param channelId 子频道 ID
+     * @param userId    用户 ID
+     * @return 权限
+     */
+    public ChannelModels.ChannelPermissions userPermission(String channelId, String userId) {
+        return api.get("/channels/" + enc(channelId) + "/members/" + enc(userId) + "/permissions",
+                ChannelModels.ChannelPermissions.class);
+    }
+
+    /**
+     * 获取子频道身份组权限。
+     *
+     * @param channelId 子频道 ID
+     * @param roleId    身份组 ID
+     * @return 权限
+     */
+    public ChannelModels.ChannelPermissions rolePermission(String channelId, String roleId) {
+        return api.get("/channels/" + enc(channelId) + "/roles/" + enc(roleId) + "/permissions",
+                ChannelModels.ChannelPermissions.class);
     }
 
     /**
@@ -488,9 +701,42 @@ public final class ChannelApi {
      * @param deny      拒绝的权限位（字符串），可 null
      * @param type      0=成员 1=身份组，可 null
      */
+    /**
+     * @deprecated 用 {@link #putUserPermission} 或 {@link #putRolePermission}。
+     */
+    @Deprecated
     public void putChannelPermission(String channelId, String id, String allow, String deny, Integer type) {
-        api.put("/channels/" + enc(channelId) + "/permissions/" + enc(id),
-                map("add", allow, "remove", deny, "type", type), Void.class);
+        if (Integer.valueOf(1).equals(type)) {
+            putRolePermission(channelId, id, allow, deny);
+        } else {
+            putUserPermission(channelId, id, allow, deny);
+        }
+    }
+
+    /**
+     * 修改子频道用户权限。
+     *
+     * @param channelId 子频道 ID
+     * @param userId    用户 ID
+     * @param add       增加的权限位
+     * @param remove    删除的权限位
+     */
+    public void putUserPermission(String channelId, String userId, String add, String remove) {
+        api.put("/channels/" + enc(channelId) + "/members/" + enc(userId) + "/permissions",
+                map("add", add, "remove", remove), Void.class);
+    }
+
+    /**
+     * 修改子频道身份组权限。
+     *
+     * @param channelId 子频道 ID
+     * @param roleId    身份组 ID
+     * @param add       增加的权限位
+     * @param remove    删除的权限位
+     */
+    public void putRolePermission(String channelId, String roleId, String add, String remove) {
+        api.put("/channels/" + enc(channelId) + "/roles/" + enc(roleId) + "/permissions",
+                map("add", add, "remove", remove), Void.class);
     }
 
     /**
@@ -499,9 +745,17 @@ public final class ChannelApi {
      * @param channelId 子频道 ID
      * @param id        user_id 或 role_id
      */
+    /**
+     * @deprecated 官方现行频道文档不提供删除子频道权限接口；请用
+     * {@link #putUserPermission} / {@link #putRolePermission} 显式调整权限位。
+     */
+    @Deprecated
     public void deleteChannelPermission(String channelId, String id) {
-        api.delete("/channels/" + enc(channelId) + "/permissions/" + enc(id), Void.class);
+        throw new UnsupportedOperationException(
+                "官方现行频道文档不提供删除子频道权限接口；请用 putUserPermission/putRolePermission 显式调整权限位");
     }
+
+
 
     // ==================== 禁言 ====================
 
@@ -510,11 +764,34 @@ public final class ChannelApi {
      *
      * @param guildId 频道 ID
      * @param seconds 持续秒数（0 表示解除）
-     * @param op      操作标识，官方建议任意非空字符串
      */
-    public void muteGuild(String guildId, long seconds, String op) {
+    public void muteGuild(String guildId, long seconds) {
         api.patch("/guilds/" + enc(guildId) + "/mute",
-                map("mute_seconds", String.valueOf(seconds), "op", op), Void.class);
+                map("mute_seconds", String.valueOf(seconds)), Void.class);
+    }
+
+    /**
+     * 兼容旧签名。官方现行请求体没有 {@code op} 字段，参数不再发送。
+     *
+     * @param guildId 频道 ID
+     * @param seconds 持续秒数（0 表示解除）
+     * @param op      仅兼容保留
+     * @deprecated 用 {@link #muteGuild(String, long)}
+     */
+    @Deprecated
+    public void muteGuild(String guildId, long seconds, String op) {
+        muteGuild(guildId, seconds);
+    }
+
+    /**
+     * 按绝对到期时间禁言全员。
+     *
+     * @param guildId          频道 ID
+     * @param muteEndTimestamp 到期 Unix 秒
+     */
+    public void muteGuildUntil(String guildId, long muteEndTimestamp) {
+        api.patch("/guilds/" + enc(guildId) + "/mute",
+                map("mute_end_timestamp", String.valueOf(muteEndTimestamp)), Void.class);
     }
 
     /**
@@ -527,6 +804,47 @@ public final class ChannelApi {
     public void muteMember(String guildId, String userId, long seconds) {
         api.patch("/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/mute",
                 map("mute_seconds", String.valueOf(seconds)), Void.class);
+    }
+
+    /**
+     * 按绝对到期时间禁言成员。
+     *
+     * @param guildId          频道 ID
+     * @param userId           用户 ID
+     * @param muteEndTimestamp 到期 Unix 秒
+     */
+    public void muteMemberUntil(String guildId, String userId, long muteEndTimestamp) {
+        api.patch("/guilds/" + enc(guildId) + "/members/" + enc(userId) + "/mute",
+                map("mute_end_timestamp", String.valueOf(muteEndTimestamp)), Void.class);
+    }
+
+    /**
+     * 批量禁言成员；传 0 秒表示批量解除。
+     *
+     * @param guildId 频道 ID
+     * @param userIds 用户 ID 列表
+     * @param seconds 禁言秒数；0=解除
+     * @return 官方返回的成功成员 user_id 列表
+     */
+    public List<String> batchMuteMembers(String guildId, List<String> userIds, long seconds) {
+        Objects.requireNonNull(userIds, "userIds");
+        if (userIds.isEmpty()) {
+            throw new IllegalArgumentException("userIds 不能为空");
+        }
+        JsonNode node = api.patch("/guilds/" + enc(guildId) + "/mute",
+                map("mute_seconds", String.valueOf(seconds), "user_ids", userIds), JsonNode.class);
+        return com.xuanji.qqbot.json.Jsons.listOf(node, String.class, "user_ids");
+    }
+
+    /**
+     * 获取机器人当前频道的消息频率设置。
+     *
+     * @param guildId 频道 ID
+     * @return 设置
+     */
+    public ChannelModels.MessageSetting messageSetting(String guildId) {
+        return api.get("/guilds/" + enc(guildId) + "/message/setting",
+                ChannelModels.MessageSetting.class);
     }
 
     // ==================== 公告与精华 ====================
@@ -559,6 +877,10 @@ public final class ChannelApi {
      * @param channelId 子频道 ID
      * @param messageId 消息 ID
      */
+    /**
+     * @deprecated 官方标注子频道公告接口自 2022-03-15 起废弃，建议改用精华消息。
+     */
+    @Deprecated
     public void createChannelAnnounce(String channelId, String messageId) {
         api.post("/channels/" + enc(channelId) + "/announces",
                 map("message_id", messageId), Void.class);
@@ -570,6 +892,10 @@ public final class ChannelApi {
      * @param channelId 子频道 ID
      * @param messageId 消息 ID
      */
+    /**
+     * @deprecated 官方标注子频道公告接口自 2022-03-15 起废弃，建议改用精华消息。
+     */
+    @Deprecated
     public void deleteChannelAnnounce(String channelId, String messageId) {
         api.delete("/channels/" + enc(channelId) + "/announces/" + enc(messageId), Void.class);
     }
@@ -615,7 +941,7 @@ public final class ChannelApi {
      *
      * @param channelId 子频道 ID
      * @param messageId 消息 ID
-     * @param type      1=emoji 表情（id 为 emoji id），2=其它表情
+     * @param type      1=系统表情（id 为 emoji id），2=emoji 表情
      * @param id        表情 ID
      */
     public void addReaction(String channelId, String messageId, int type, String id) {
@@ -648,73 +974,103 @@ public final class ChannelApi {
      */
     public List<ChannelModels.User> reactionUsers(String channelId, String messageId, int type, String id,
                                                    Integer limit) {
+        ChannelModels.ReactionUsersPage page = reactionUsersPage(
+                channelId, messageId, type, id, null, limit);
+        return page == null || page.users() == null ? List.of() : page.users();
+    }
+
+    /**
+     * 拉取表态用户分页（含 cookie/is_end）。
+     *
+     * @param channelId 子频道 ID
+     * @param messageId 消息 ID
+     * @param type      表情类型
+     * @param id        表情 ID
+     * @param cookie    分页游标，首页为 null
+     * @param limit     条数，可 null
+     * @return 分页结果
+     */
+    public ChannelModels.ReactionUsersPage reactionUsersPage(String channelId, String messageId,
+                                                             int type, String id,
+                                                             String cookie, Integer limit) {
         StringBuilder q = new StringBuilder();
+        appendQuery(q, "cookie", cookie);
         appendQuery(q, "limit", limit);
         String path = "/channels/" + enc(channelId) + "/messages/" + enc(messageId)
                 + "/reactions/" + type + "/" + enc(id);
-        return list(q.isEmpty() ? path : path + "?" + q, ChannelModels.User.class);
+        JsonNode node = api.get(q.isEmpty() ? path : path + "?" + q, JsonNode.class);
+        if (node != null && node.isArray()) {
+            List<ChannelModels.User> users = com.xuanji.qqbot.json.Jsons.listOf(
+                    node, ChannelModels.User.class);
+            return new ChannelModels.ReactionUsersPage(users, null, true);
+        }
+        return node == null ? null
+                : Json.mapper().convertValue(node, ChannelModels.ReactionUsersPage.class);
     }
 
     // ==================== 日程 ====================
 
     /**
-     * 获取日程列表。
+     * 获取日程子频道当天的日程列表。
      *
-     * @param guildId 频道 ID
-     * @param since   起始时间戳（秒），可 null
+     * @param channelId 日程子频道 ID（官方路径参数是 channel_id，不是 guild_id）
+     * @param since     起始时间戳（毫秒），可 null
      * @return 日程列表
      */
-    public List<ChannelModels.Schedule> schedules(String guildId, Long since) {
+    public List<ChannelModels.Schedule> schedules(String channelId, Long since) {
         StringBuilder q = new StringBuilder();
         appendQuery(q, "since", since);
-        String path = "/guilds/" + enc(guildId) + "/schedules";
+        String path = "/channels/" + enc(channelId) + "/schedules";
         return list(q.isEmpty() ? path : path + "?" + q, ChannelModels.Schedule.class);
     }
 
     /**
      * 获取日程详情。
      *
-     * @param guildId    频道 ID
+     * @param channelId  日程子频道 ID
      * @param scheduleId 日程 ID
      * @return 日程
      */
-    public ChannelModels.Schedule schedule(String guildId, String scheduleId) {
-        return api.get("/guilds/" + enc(guildId) + "/schedules/" + enc(scheduleId),
+    public ChannelModels.Schedule schedule(String channelId, String scheduleId) {
+        return api.get("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId),
                 ChannelModels.Schedule.class);
     }
 
     /**
      * 创建日程。
      *
-     * @param guildId 频道 ID
-     * @param body    请求体（name/description/start_time/end_time/jump_channel_id…）
+     * @param channelId 日程子频道 ID
+     * @param body      日程字段（name/start_timestamp/end_timestamp/jump_channel_id/remind_type…）
      * @return 日程
      */
-    public ChannelModels.Schedule createSchedule(String guildId, Map<String, Object> body) {
-        return api.post("/guilds/" + enc(guildId) + "/schedules", body, ChannelModels.Schedule.class);
+    public ChannelModels.Schedule createSchedule(String channelId, Map<String, Object> body) {
+        Objects.requireNonNull(body, "body");
+        return api.post("/channels/" + enc(channelId) + "/schedules",
+                Map.of("schedule", body), ChannelModels.Schedule.class);
     }
 
     /**
      * 修改日程。
      *
-     * @param guildId    频道 ID
+     * @param channelId  日程子频道 ID
      * @param scheduleId 日程 ID
-     * @param body       请求体
+     * @param body       日程字段
      * @return 日程
      */
-    public ChannelModels.Schedule updateSchedule(String guildId, String scheduleId, Map<String, Object> body) {
-        return api.patch("/guilds/" + enc(guildId) + "/schedules/" + enc(scheduleId), body,
-                ChannelModels.Schedule.class);
+    public ChannelModels.Schedule updateSchedule(String channelId, String scheduleId, Map<String, Object> body) {
+        Objects.requireNonNull(body, "body");
+        return api.patch("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId),
+                Map.of("schedule", body), ChannelModels.Schedule.class);
     }
 
     /**
      * 删除日程。
      *
-     * @param guildId    频道 ID
+     * @param channelId  日程子频道 ID
      * @param scheduleId 日程 ID
      */
-    public void deleteSchedule(String guildId, String scheduleId) {
-        api.delete("/guilds/" + enc(guildId) + "/schedules/" + enc(scheduleId), Void.class);
+    public void deleteSchedule(String channelId, String scheduleId) {
+        api.delete("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId), Void.class);
     }
 
     // ==================== 私信（频道体系）====================
@@ -753,8 +1109,30 @@ public final class ChannelApi {
      * @return 消息
      */
     public ChannelModels.ChannelMessage sendDmMessage(String dmGuildId, String content, String msgId) {
-        return api.post("/dms/" + enc(dmGuildId) + "/messages",
-                map("content", content, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+        return sendDmMessage(dmGuildId, map("content", content, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信原始请求体（支持 content/markdown/image/embed/ark/event_id 等）。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param body      请求体
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmMessage(String dmGuildId, Map<String, Object> body) {
+        return api.post("/dms/" + enc(dmGuildId) + "/messages", body, ChannelModels.ChannelMessage.class);
+    }
+
+    /**
+     * 发送频道私信文本，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param content   文本
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmTextByEvent(String dmGuildId, String content, String eventId) {
+        return sendDmMessage(dmGuildId, map("content", content, "event_id", eventId));
     }
 
     /**
@@ -766,8 +1144,73 @@ public final class ChannelApi {
      * @return 消息
      */
     public ChannelModels.ChannelMessage sendDmMarkdown(String dmGuildId, String markdown, String msgId) {
-        return api.post("/dms/" + enc(dmGuildId) + "/messages",
-                map("markdown", markdown, "msg_id", msgId), ChannelModels.ChannelMessage.class);
+        return sendDmMessage(dmGuildId, map("markdown", markdownPayload(markdown), "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信 Markdown，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param markdown  Markdown 正文
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmMarkdownByEvent(String dmGuildId, String markdown, String eventId) {
+        return sendDmMessage(dmGuildId, map("markdown", markdownPayload(markdown), "event_id", eventId));
+    }
+
+    /**
+     * 发送频道私信 Ark。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param ark       Ark
+     * @param msgId     被动回复消息 id，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmArk(String dmGuildId, Object ark, String msgId) {
+        return sendDmMessage(dmGuildId, map("ark", ark, "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信 Ark，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param ark       Ark
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmArkByEvent(String dmGuildId, Object ark, String eventId) {
+        return sendDmMessage(dmGuildId, map("ark", ark, "event_id", eventId));
+    }
+
+    /**
+     * 发送频道私信引用消息。
+     *
+     * @param dmGuildId          私信会话 guild_id
+     * @param content            文本
+     * @param referenceMessageId 被引用消息 id
+     * @param msgId              被动回复消息 id，可 null
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmReference(String dmGuildId, String content,
+                                                        String referenceMessageId, String msgId) {
+        return sendDmMessage(dmGuildId, map("content", content,
+                "message_reference", Map.of("message_id", referenceMessageId), "msg_id", msgId));
+    }
+
+    /**
+     * 发送频道私信引用消息，以事件信封 id 作为被动回复依据。
+     *
+     * @param dmGuildId          私信会话 guild_id
+     * @param content            文本
+     * @param referenceMessageId 被引用消息 id
+     * @param eventId            事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendDmReferenceByEvent(String dmGuildId, String content,
+                                                               String referenceMessageId, String eventId) {
+        return sendDmMessage(dmGuildId, map("content", content,
+                "message_reference", Map.of("message_id", referenceMessageId), "event_id", eventId));
     }
 
     /**
@@ -887,6 +1330,12 @@ public final class ChannelApi {
      * @param body      请求体
      * @return 原始 JSON
      */
+    /**
+     * 修改帖子。
+     *
+     * @deprecated 当前官方论坛接口索引未列出修改帖子接口，保留仅作兼容，建议真机确认后再使用。
+     */
+    @Deprecated
     public JsonNode updateThread(String channelId, String threadId, Map<String, Object> body) {
         return api.put("/channels/" + enc(channelId) + "/threads/" + enc(threadId), body, JsonNode.class);
     }
@@ -909,7 +1358,7 @@ public final class ChannelApi {
      * @param channelId 语音子频道 ID
      */
     public void joinAudio(String channelId) {
-        api.put("/channels/" + enc(channelId) + "/audio", null, Void.class);
+        api.put("/channels/" + enc(channelId) + "/mic", null, Void.class);
     }
 
     /**
@@ -918,7 +1367,30 @@ public final class ChannelApi {
      * @param channelId 语音子频道 ID
      */
     public void leaveAudio(String channelId) {
-        api.delete("/channels/" + enc(channelId) + "/audio", Void.class);
+        api.delete("/channels/" + enc(channelId) + "/mic", Void.class);
+    }
+
+    /**
+     * 音频控制。
+     *
+     * @param channelId 语音子频道 ID
+     * @param control   控制参数
+     */
+    public void controlAudio(String channelId, ChannelModels.AudioControl control) {
+        Objects.requireNonNull(control, "control");
+        api.post("/channels/" + enc(channelId) + "/audio", control, Void.class);
+    }
+
+    /**
+     * 音频控制快捷方法。
+     *
+     * @param channelId 语音子频道 ID
+     * @param audioUrl  音频 URL
+     * @param text      伴随文本，可 null
+     * @param status    0=开始 1=暂停 2=继续 3=停止
+     */
+    public void controlAudio(String channelId, String audioUrl, String text, int status) {
+        controlAudio(channelId, new ChannelModels.AudioControl(audioUrl, text, status));
     }
 
     // ==================== 接口权限 ====================
@@ -955,6 +1427,36 @@ public final class ChannelApi {
         return com.xuanji.qqbot.json.Jsons.listOf(node, type,
                 "data", "list", "items", "records", "roles", "members", "channels",
                 "guilds", "users", "message_ids");
+    }
+
+    /** 频道 MessageMarkdown 是对象，不是裸字符串。 */
+    private static Map<String, Object> markdownPayload(String markdown) {
+        if (markdown == null) {
+            throw new IllegalArgumentException("markdown 不能为空");
+        }
+        return Map.of("content", markdown);
+    }
+
+    /** 创建/修改身份组响应会被平台包成 {"role": {...}}；统一剥离并补 id。 */
+    private static ChannelModels.Role parseRole(JsonNode node, String fallbackId) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        JsonNode roleNode = node.has("role") ? node.get("role") : node;
+        ChannelModels.Role role = roleNode == null || roleNode.isNull()
+                ? null : Json.mapper().convertValue(roleNode, ChannelModels.Role.class);
+        String id = fallbackId;
+        if (id == null || id.isBlank()) {
+            id = node.path("role_id").asText(null);
+        }
+        if (role == null) {
+            return new ChannelModels.Role(id, null, null, null, null, null, null);
+        }
+        if (role.id() == null && id != null) {
+            return new ChannelModels.Role(id, role.name(), role.color(), role.hoist(),
+                    role.number(), role.memberLimit(), role.permissions());
+        }
+        return role;
     }
 
     private static Map<String, Object> map(Object... kv) {

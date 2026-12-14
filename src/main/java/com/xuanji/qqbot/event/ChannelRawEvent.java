@@ -18,8 +18,17 @@ public record ChannelRawEvent(
         String channelId,
         String userId,
         String targetId,
-        JsonNode raw
+        JsonNode raw,
+        String operatorId
 ) implements Event {
+
+    /**
+     * 兼容 1.1.x 的 7 参数构造。
+     */
+    public ChannelRawEvent(String type, String eventEnvelopeId, String guildId, String channelId,
+                           String userId, String targetId, JsonNode raw) {
+        this(type, eventEnvelopeId, guildId, channelId, userId, targetId, raw, null);
+    }
 
     @Override
     public String eventId() {

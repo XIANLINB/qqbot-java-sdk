@@ -58,7 +58,7 @@ public class Bot implements AutoCloseable {
 
     private final QqBotOptions options;
     private final Transport transport;
-    /** 富媒体专用通道：与主通道共享 HttpClient，仅请求超时不同 */
+    /** 富媒体专用通道：连接超时相同时与主通道共享 HttpClient，否则独立 client */
     private final Transport mediaTransport;
     private final boolean ownsTransport;
     private final TokenSource tokenSource;
@@ -127,15 +127,25 @@ public class Bot implements AutoCloseable {
                 java.time.Clock.systemDefaultZone(), this.clusterStores.quotaStore());
         MediaSpec mediaSpec = options.media() == null ? MediaSpec.defaults() : options.media();
         if (ownsTransport) {
-            // 主通道与媒体通道共享同一个 HttpClient（连接池/selector 线程），
-            // 只给媒体通道换请求超时，避免每个 Bot 创建两个 client 且媒体通道从不关闭。
             java.net.http.HttpClient shared = java.net.http.HttpClient.newBuilder()
                     .connectTimeout(options.connectTimeout())
                     .version(java.net.http.HttpClient.Version.HTTP_1_1)
                     .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
                     .build();
             this.transport = new Transport.JdkTransport(shared, options.requestTimeout(), true);
-            this.mediaTransport = new Transport.JdkTransport(shared, mediaSpec.requestTimeout(), false);
+            if (mediaSpec.connectTimeout().equals(options.connectTimeout())) {
+                // 连接超时相同才共享 client；只替换单次请求超时。
+                this.mediaTransport = new Transport.JdkTransport(shared, mediaSpec.requestTimeout(), false);
+            } else {
+                // HttpClient 的连接超时只能按 client 配置，需要独立的媒体连接超时时必须单独建一个 client。
+                // 媒体 client 由 mediaTransport 负责关闭，不使用它的 MediaLibrary 也不会多建第三个 client。
+                java.net.http.HttpClient mediaClient = java.net.http.HttpClient.newBuilder()
+                        .connectTimeout(mediaSpec.connectTimeout())
+                        .version(java.net.http.HttpClient.Version.HTTP_1_1)
+                        .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                        .build();
+                this.mediaTransport = new Transport.JdkTransport(mediaClient, mediaSpec.requestTimeout(), true);
+            }
         } else {
             // 调用方注入自定义 transport（如测试替身）时，媒体通道复用它，保证可测性。
             this.transport = transport;
@@ -1078,7 +1088,7 @@ public class Bot implements AutoCloseable {
     }
 
     /**
-     * 上传本地文件（小文件 Base64 / 大文件分片）。
+     * 上传本地文件（≤5MB 走官方 file_data 二进制直传，大文件走分片上传）。
      *
      * @param scope    场景
      * @param openid   OpenID
@@ -1429,6 +1439,13 @@ public class Bot implements AutoCloseable {
      */
     public UserApi user() {
         return userApi;
+    }
+
+    /**
+     * @return 互动事件响应 API
+     */
+    public com.xuanji.qqbot.api.InteractionApi interaction() {
+        return interactionApi;
     }
 
     /**

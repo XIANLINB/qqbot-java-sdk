@@ -108,4 +108,18 @@ class MsgSeqAllocatorTest {
         assertEquals(2, allocator.next("M1"));
         assertEquals(2, counter.get());
     }
+
+    /** Redis 故障时被动回复不能直接抛异常：降级本地自增，序号照样从 1 递增。 */
+    @Test
+    void externalStoreFailureFallsBackToLocalCounter() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        MsgSeqAllocator allocator = new MsgSeqAllocator(id -> {
+            calls.incrementAndGet();
+            throw new IllegalStateException("redis down");
+        });
+        assertEquals(1, allocator.next("M1"), "外部存储故障时应降级本地自增而不是抛异常");
+        assertEquals(2, allocator.next("M1"));
+        assertEquals(1, allocator.next("M2"), "不同 msg_id 互不影响");
+        assertEquals(3, calls.get(), "每次都应先尝试外部存储");
+    }
 }

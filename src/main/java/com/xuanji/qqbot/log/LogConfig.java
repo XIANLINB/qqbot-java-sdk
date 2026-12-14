@@ -8,8 +8,8 @@ package com.xuanji.qqbot.log;
  * 避免多机器人场景只能全局二选一。
  *
  * @param successEnabled  是否输出成功日志
- * @param slowThresholdMs 慢处理阈值（毫秒，<=0 关闭）
- * @param rawMaxLength    原始报文单条最大字符数（<=0 不截断）
+ * @param slowThresholdMs 慢处理阈值（毫秒，&lt;=0 关闭）
+ * @param rawMaxLength    原始报文单条最大字符数（&lt;=0 不截断）
  * @param sink            结构化日志出口，可为 null
  */
 public record LogConfig(

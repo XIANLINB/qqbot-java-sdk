@@ -10,6 +10,19 @@ import com.xuanji.qqbot.http.ApiCall;
  * 同一 interaction_id 仅能回应一次。
  */
 public final class InteractionApi {
+    /** 响应成功 */
+    public static final int CODE_SUCCESS = 0;
+    /** 响应失败 */
+    public static final int CODE_FAILED = 1;
+    /** 操作频繁 */
+    public static final int CODE_TOO_FREQUENT = 2;
+    /** 重复操作 */
+    public static final int CODE_DUPLICATE = 3;
+    /** 无权限 */
+    public static final int CODE_NO_PERMISSION = 4;
+    /** 仅管理员可操作 */
+    public static final int CODE_ADMIN_ONLY = 5;
+
     private final ApiCall api;
 
     /**

@@ -213,6 +213,36 @@ public final class Events {
     }
 
     /**
+     * 类型安全快捷订阅：频道消息删除。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onChannelMessageDelete(Consumer<ChannelMessageDelete> handler) {
+        return on(ChannelMessageDelete.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：论坛事件（8 类共用 ForumEvent）。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onForumEvent(Consumer<ForumEvent> handler) {
+        return on(ForumEvent.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：通用频道事件（生命周期/成员/表态/音频/审核）。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onChannelRawEvent(Consumer<ChannelRawEvent> handler) {
+        return on(ChannelRawEvent.class, handler);
+    }
+
+    /**
      * 类型安全快捷订阅：音视频/直播成员进出。
      *
      * @param handler 回调
@@ -220,6 +250,46 @@ public final class Events {
      */
     public Events onAudioChannelMember(Consumer<AudioChannelMemberEvent> handler) {
         return on(AudioChannelMemberEvent.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：机器人主动消息开关变更。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupBotProactiveMsgChange(Consumer<GroupBotProactiveMsgChange> handler) {
+        return on(GroupBotProactiveMsgChange.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：机器人接收消息范围变更。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupBotRecvScopeChange(Consumer<GroupBotRecvScopeChange> handler) {
+        return on(GroupBotRecvScopeChange.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：群成员角色变更。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupMemberRoleChange(Consumer<GroupMemberRoleChange> handler) {
+        return on(GroupMemberRoleChange.class, handler);
+    }
+
+    /**
+     * 类型安全快捷订阅：机器人管理员权限变更。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onGroupBotPermissionChange(Consumer<GroupBotPermissionChange> handler) {
+        return on(GroupBotPermissionChange.class, handler);
     }
 
     /**
@@ -649,6 +719,16 @@ public final class Events {
         register(EventType.SUBSCRIBE_MESSAGE_STATUS, recordDecoder(SubscribeMessageStatus.class));
         register(EventType.INTERACTION_CREATE, recordDecoder(InteractionCreate.class));
 
+        // 2026-12-11 新增：群机器人状态 / 权限事件（intent 1<<25）
+        register(EventType.GROUP_BOT_PROACTIVE_MSG_CHANGE,
+                recordDecoder(GroupBotProactiveMsgChange.class));
+        register(EventType.GROUP_BOT_RECV_SCOPE_CHANGE,
+                recordDecoder(GroupBotRecvScopeChange.class));
+        register(EventType.GROUP_MEMBER_ROLE_CHANGE,
+                recordDecoder(GroupMemberRoleChange.class));
+        register(EventType.GROUP_BOT_PERMISSION_CHANGE,
+                recordDecoder(GroupBotPermissionChange.class));
+
         register(EventType.GROUP_MEMBER_ADD,
                 (t, d, id) -> com.xuanji.qqbot.event.internal.MemberEventPayload.from(d).toAdd(id));
         register(EventType.GROUP_MEMBER_REMOVE,
@@ -734,7 +814,8 @@ public final class Events {
                 text(d, "channel_id"), channelType, text(d, "user_id"));
     }
 
-    private static Event channelMessage(JsonNode d, String envelopeId, String type) {        return new ChannelMessageEvent(type, envelopeId,
+    private static Event channelMessage(JsonNode d, String envelopeId, String type) {
+        return new ChannelMessageEvent(type, envelopeId,
                 text(d, "id"), text(d, "channel_id"), text(d, "guild_id"), text(d, "content"),
                 Json.mapper().convertValue(d.get("author"), com.xuanji.qqbot.model.message.User.class),
                 text(d, "timestamp"),
@@ -743,7 +824,13 @@ public final class Events {
                         ? Json.mapper().convertValue(d.get("mentions"),
                         Json.mapper().getTypeFactory().constructCollectionType(
                                 java.util.List.class, com.xuanji.qqbot.model.message.User.class))
-                        : null);
+                        : null,
+                d.hasNonNull("seq") ? d.get("seq").asInt() : null,
+                d.hasNonNull("member")
+                        ? Json.mapper().convertValue(d.get("member"),
+                        com.xuanji.qqbot.model.channel.ChannelModels.Member.class)
+                        : null,
+                d);
     }
 
     private static Event channelMessageDelete(JsonNode d, String envelopeId, String type) {
@@ -840,9 +927,19 @@ public final class Events {
      * @return 事件
      */
     private static Event channelRawEvent(JsonNode d, String envelopeId, String type) {
+        String operatorId = text(d, "op_user_id");
         String userId = text(d, "user_id");
         if (userId == null) {
-            userId = text(d, "op_user_id");
+            // 频道成员事件里 user.id 是被加入/更新/移除的成员，op_user_id 才是操作者；
+            // 以前优先取 op_user_id 会把两者混为一谈。
+            if (type != null && type.startsWith("GUILD_MEMBER_")) {
+                userId = firstText(firstNode(d, "user"), "id");
+                if (userId == null) {
+                    userId = operatorId;
+                }
+            } else {
+                userId = operatorId;
+            }
         }
         if (userId == null) {
             userId = firstText(firstNode(d, "author"), "id");
@@ -859,8 +956,12 @@ public final class Events {
         if (channelId == null && type != null && type.startsWith("CHANNEL_")) {
             channelId = text(d, "id");
         }
-        return new ChannelRawEvent(type, envelopeId, guildId, channelId, userId,
-                firstText(firstNode(d, "target"), "id"), d);
+        String targetId = firstText(firstNode(d, "target"), "id");
+        if (targetId == null) {
+            // 消息审核事件没有 target 节点，主体是顶层 message_id
+            targetId = text(d, "message_id");
+        }
+        return new ChannelRawEvent(type, envelopeId, guildId, channelId, userId, targetId, d, operatorId);
     }
 
     private static JsonNode firstNode(JsonNode node, String... fields) {

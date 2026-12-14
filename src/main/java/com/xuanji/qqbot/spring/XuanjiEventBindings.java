@@ -9,14 +9,19 @@ import com.xuanji.qqbot.event.FriendAdd;
 import com.xuanji.qqbot.event.FriendDel;
 import com.xuanji.qqbot.event.GroupAddRobot;
 import com.xuanji.qqbot.event.GroupAtMessageCreate;
+import com.xuanji.qqbot.event.GroupBotPermissionChange;
+import com.xuanji.qqbot.event.GroupBotProactiveMsgChange;
+import com.xuanji.qqbot.event.GroupBotRecvScopeChange;
 import com.xuanji.qqbot.event.GroupDelRobot;
 import com.xuanji.qqbot.event.GroupJoinRequest;
 import com.xuanji.qqbot.event.GroupMemberAdd;
 import com.xuanji.qqbot.event.GroupMemberRemove;
+import com.xuanji.qqbot.event.GroupMemberRoleChange;
 import com.xuanji.qqbot.event.GroupMessageCreate;
 import com.xuanji.qqbot.event.GroupMsgReceive;
 import com.xuanji.qqbot.event.GroupMsgReject;
 import com.xuanji.qqbot.event.InteractionCreate;
+import com.xuanji.qqbot.event.ChannelMessageDelete;
 import com.xuanji.qqbot.event.ChannelMessageEvent;
 import com.xuanji.qqbot.event.ChannelRawEvent;
 import com.xuanji.qqbot.event.AudioChannelMemberEvent;
@@ -65,6 +70,15 @@ final class XuanjiEventBindings {
                     SubscribeMessageStatus.class, e -> null),
             new Binding(GroupJoinRequestEvent.class, EventType.GROUP_JOIN_REQUEST,
                     GroupJoinRequest.class, e -> null),
+            // 2026-12-11 新增：群机器人状态 / 权限事件
+            new Binding(GroupBotProactiveMsgChangeEvent.class, EventType.GROUP_BOT_PROACTIVE_MSG_CHANGE,
+                    GroupBotProactiveMsgChange.class, e -> null),
+            new Binding(GroupBotRecvScopeChangeEvent.class, EventType.GROUP_BOT_RECV_SCOPE_CHANGE,
+                    GroupBotRecvScopeChange.class, e -> null),
+            new Binding(GroupMemberRoleChangeEvent.class, EventType.GROUP_MEMBER_ROLE_CHANGE,
+                    GroupMemberRoleChange.class, e -> null),
+            new Binding(GroupBotPermissionChangeEvent.class, EventType.GROUP_BOT_PERMISSION_CHANGE,
+                    GroupBotPermissionChange.class, e -> null),
             // 互动
             new Binding(InteractionCreateEvent.class, EventType.INTERACTION_CREATE,
                     InteractionCreate.class, e -> null),
@@ -75,6 +89,8 @@ final class XuanjiEventBindings {
                     ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
             new Binding(ChannelDirectMessageCreateEvent.class, EventType.DIRECT_MESSAGE_CREATE,
                     ChannelMessageEvent.class, e -> ((ChannelMessageEvent) e).content()),
+            // 频道消息删除（MESSAGE_DELETE / PUBLIC_MESSAGE_DELETE / DIRECT_MESSAGE_DELETE 共用）
+            new Binding(ChannelMessageDeleteEvent.class, null, ChannelMessageDelete.class, e -> null),
             // 音视频/直播成员进出（两种类型共用一个模型）
             new Binding(AudioOrLiveChannelMemberEvent.class, null,
                     AudioChannelMemberEvent.class, e -> null),

@@ -80,6 +80,10 @@ public class XuanjiListenerRegistrar
             if (registered.putIfAbsent(bean, Boolean.TRUE) != null) {
                 continue;
             }
+            // 被 AOP 代理（@Transactional / @Async / @Cacheable…）的插件，bean.getClass() 是 CGLIB 子类：
+            // 它只覆写被拦截的方法且不带原方法上的注解，直接扫描会一个监听都注册不上。
+            // 注解按用户类查，调用仍用原 bean（保住代理链）。
+            Class<?> userClass = org.springframework.util.ClassUtils.getUserClass(bean);
             List<String> summaries = new ArrayList<>();
             int[] count = {0};
             // 方法顺序：方法上的 @Order，默认最后；同名方法按名称稳定排序
@@ -87,7 +91,7 @@ public class XuanjiListenerRegistrar
             // getUniqueDeclaredMethods 会去掉被重写的父类方法；doWithMethods 会把
             // 父类与子类的同名重写方法都收进来，导致同一条事件触发两次。
             methods.addAll(java.util.Arrays.asList(
-                    ReflectionUtils.getUniqueDeclaredMethods(bean.getClass())));
+                    ReflectionUtils.getUniqueDeclaredMethods(userClass)));
             methods.sort(java.util.Comparator
                     .comparingInt(XuanjiListenerRegistrar::methodOrder)
                     .thenComparing(Method::getName));
@@ -100,7 +104,7 @@ public class XuanjiListenerRegistrar
             }
             if (!summaries.isEmpty()) {
                 log.info("[xuanji] 注册插件 {}: {} 个监听 [{}] -> {}",
-                        bean.getClass().getSimpleName(), count[0],
+                        userClass.getSimpleName(), count[0],
                         String.join(", ", summaries), String.join(", ", botTags));
             }
             pluginCount++;

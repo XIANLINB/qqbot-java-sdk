@@ -40,6 +40,36 @@ public final class DmActions {
 
     /**
      * @param dmGuildId 私信会话 guild_id
+     * @param content   文本
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendText(String dmGuildId, String content) {
+        return channelApi.sendDmMessage(dmGuildId, content, null);
+    }
+
+    /**
+     * 以事件信封 id 被动回复。
+     *
+     * @param dmGuildId 私信会话 guild_id
+     * @param content   文本
+     * @param eventId   事件信封 id
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendTextByEvent(String dmGuildId, String content, String eventId) {
+        return channelApi.sendDmTextByEvent(dmGuildId, content, eventId);
+    }
+
+    /**
+     * @param dmGuildId 私信会话 guild_id
+     * @param body      完整请求体
+     * @return 消息
+     */
+    public ChannelModels.ChannelMessage sendMessage(String dmGuildId, java.util.Map<String, Object> body) {
+        return channelApi.sendDmMessage(dmGuildId, body);
+    }
+
+    /**
+     * @param dmGuildId 私信会话 guild_id
      * @param markdown  Markdown
      * @param msgId     被动回复的消息 id，可 null
      * @return 消息

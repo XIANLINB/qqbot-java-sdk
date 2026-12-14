@@ -98,8 +98,9 @@ public final class GatewayApi {
     }
 
     /**
-     * 机器人详情（实测 GET /users/@me）。
-     * 无 bot 字段；含 share_url、welcome_msg。
+     * 机器人详情（GET /users/@me）。
+     * 官方字段：id、username、avatar、bot、union_openid、union_user_account、
+     * share_url、welcome_msg；其中 union_openid / union_user_account 需特殊申请后才返回。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record BotProfile(
@@ -112,7 +113,32 @@ public final class GatewayApi {
             /** 分享链接 */
             @JsonProperty("share_url") String shareUrl,
             /** 欢迎语，可能为空串 */
-            @JsonProperty("welcome_msg") String welcomeMsg
+            @JsonProperty("welcome_msg") String welcomeMsg,
+            /** 是否为机器人账号（官方字段，历史响应可能缺省） */
+            @JsonProperty("bot") Boolean bot,
+            /** 跨应用统一用户 OpenID（需特殊申请） */
+            @JsonProperty("union_openid") String unionOpenid,
+            /** 跨应用统一用户账号（需特殊申请） */
+            @JsonProperty("union_user_account") String unionUserAccount
     ) {
+        /**
+         * 兼容旧构造（无 bot / union_openid / union_user_account）。
+         *
+         * @param id         机器人 ID
+         * @param username   显示名
+         * @param avatar     头像 URL
+         * @param shareUrl   分享链接
+         * @param welcomeMsg 欢迎语
+         */
+        public BotProfile(String id, String username, String avatar, String shareUrl, String welcomeMsg) {
+            this(id, username, avatar, shareUrl, welcomeMsg, null, null, null);
+        }
+
+        /**
+         * @return 是否机器人账号；字段缺省时按 true 处理（/users/@me 返回的就是机器人自己）
+         */
+        public boolean isBot() {
+            return bot == null || bot;
+        }
     }
 }

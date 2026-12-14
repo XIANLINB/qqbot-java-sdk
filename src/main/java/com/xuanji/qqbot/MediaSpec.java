@@ -5,9 +5,11 @@ import java.time.Duration;
 /**
  * 富媒体上传配置：超时与重试。
  * <p>
- * 作用于富媒体上传的全部 HTTP 请求（URL/Base64 上传、分片准备/直传/完成/合并），
- * 与普通 API 请求的 {@code connectTimeout}/{@code requestTimeout} 相互独立。
- * 仅对网络类失败（连接失败/请求超时/IO 中断）重试；业务错误（有明确 err_code 响应）不重试。
+ * 作用于富媒体上传的全部 HTTP 请求（URL 上传、{@code file_data} 二进制直传、
+ * 分片准备/直传/完成/合并），与普通 API 请求的 {@code connectTimeout}/{@code requestTimeout} 相互独立。
+ * 连接超时不同时会为媒体通道单独创建一个 HttpClient；相同时复用主通道的 client。
+ * 仅对可安全重放的网络类失败重试；业务错误（有明确 err_code 响应）不重试，
+ * {@code srv_send_msg=true} 的上传也不会自动重试。
  *
  * @param connectTimeout 建立 HTTP 连接超时，默认 60 秒
  * @param requestTimeout 单次请求超时，默认 60 秒

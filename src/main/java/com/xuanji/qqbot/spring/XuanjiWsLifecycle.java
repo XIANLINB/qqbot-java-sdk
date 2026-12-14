@@ -36,8 +36,12 @@ public class XuanjiWsLifecycle implements ApplicationRunner {
         for (BotRegistry.Entry e : wsBots) {
             try {
                 GatewaySupervisor supervisor = e.bot().connectGateway(e.intents(), failFast);
-                log.info("[xuanji][websocket][{}] 网关已连接 session={}",
-                        e.tag(), supervisor.session());
+                if (supervisor.session() == null || supervisor.session().sessionId() == null) {
+                    log.info("[xuanji][websocket][{}] 网关连接已在后台启动，等待 READY", e.tag());
+                } else {
+                    log.info("[xuanji][websocket][{}] 网关已连接 session={}",
+                            e.tag(), supervisor.session());
+                }
             } catch (Exception ex) {
                 log.error("[xuanji][websocket][{}] 网关连接失败: {}", e.tag(), ex.getMessage(), ex);
                 if (failFast) {

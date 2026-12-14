@@ -2,6 +2,8 @@ package com.xuanji.qqbot.throttle;
 
 import com.xuanji.qqbot.exception.RateLimitException;
 import com.xuanji.qqbot.model.media.Scope;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -10,6 +12,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 主动消息本地限速器（滑动窗口 + 自然日计数）。
@@ -17,6 +20,9 @@ import java.util.Map;
  * <b>默认不参与发送流程</b>：SDK 的主动发送不会自动调用本类。是否启用、何时调用由调用方决定，
  * 以保持「以接口返回为准、本地只做观测/削峰」的定位——真正不可绕过的闸门仍是平台返回的
  * {@code 40034100}（主动消息发送超过频控限制），本类只是把请求摊平避免撞墙。
+ * <p>
+ * 注入外部存储（Redis）时优先用它做跨实例配额；外部存储故障时降级到本地内存计数并打 WARN，
+ * 保证发送路径不会因为 Redis 抖动直接抛异常（此时配额只在单实例内生效）。
  * <p>
  * 典型用法：
  * <pre>{@code
@@ -27,6 +33,7 @@ import java.util.Map;
  * 线程安全：所有方法在实例上同步，主动发送吞吐远低于该锁的开销。
  */
 public final class ProactiveThrottle {
+    private static final Logger log = LoggerFactory.getLogger(ProactiveThrottle.class);
     /** 滑动窗口长度 */
     private static final long WINDOW_MS = 60_000L;
     /** 默认最长等待 */
@@ -38,6 +45,8 @@ public final class ProactiveThrottle {
     private final Clock clock;
     private final ProactiveQuotaStore store;
     private final Map<String, Bucket> buckets = new HashMap<>();
+    /** 外部存储失败次数（日志节流用） */
+    private final AtomicInteger storeFailures = new AtomicInteger();
 
     /**
      * 默认按官方单关系配额（20/分钟、1000/天）限速。
@@ -81,8 +90,17 @@ public final class ProactiveThrottle {
      */
     public synchronized boolean tryAcquire(Scope scope, String openid) {
         if (store != null) {
-            return store.tryAcquire(scope, openid, clock.millis(), limits);
+            try {
+                return store.tryAcquire(scope, openid, clock.millis(), limits);
+            } catch (RuntimeException e) {
+                // Redis/DB 故障：降级本地计数，别让发送路径直接抛异常
+                logStoreFailure(e);
+            }
         }
+        return tryAcquireLocal(scope, openid);
+    }
+
+    private boolean tryAcquireLocal(Scope scope, String openid) {
         String key = key(scope, openid);
         Bucket bucket = bucket(key);
         if (bucket.window.size() >= limits.relationQpm()) {
@@ -110,12 +128,20 @@ public final class ProactiveThrottle {
      *
      * @param scope  群聊 / 单聊
      * @param openid 群或用户 OpenID
-     * @return 毫秒；0 表示现在可发
+     * @return 毫秒；0 表示现在可发；-1 表示日配额已用尽
      */
     public synchronized long retryAfterMillis(Scope scope, String openid) {
         if (store != null) {
-            return store.retryAfterMillis(scope, openid, clock.millis(), limits);
+            try {
+                return store.retryAfterMillis(scope, openid, clock.millis(), limits);
+            } catch (RuntimeException e) {
+                logStoreFailure(e);
+            }
         }
+        return retryAfterMillisLocal(scope, openid);
+    }
+
+    private long retryAfterMillisLocal(Scope scope, String openid) {
         Bucket bucket = bucket(key(scope, openid));
         if (bucket.dayCount >= limits.relationDailyLimit()) {
             return -1L;
@@ -186,7 +212,11 @@ public final class ProactiveThrottle {
      */
     public synchronized int sentToday(Scope scope, String openid) {
         if (store != null) {
-            return store.sentToday(scope, openid);
+            try {
+                return store.sentToday(scope, openid);
+            } catch (RuntimeException e) {
+                logStoreFailure(e);
+            }
         }
         return bucket(key(scope, openid)).dayCount;
     }
@@ -195,11 +225,23 @@ public final class ProactiveThrottle {
      * 清空全部计数（多实例共享配额、或重启后需要重置时手动调用）。
      */
     public synchronized void reset() {
-        if (store != null) {
-            store.reset();
+        buckets.clear();
+        if (store == null) {
             return;
         }
-        buckets.clear();
+        try {
+            store.reset();
+        } catch (RuntimeException e) {
+            logStoreFailure(e);
+        }
+    }
+
+    /** 首次失败与每 100 次失败各打一条，避免外部存储长时间故障时刷屏。 */
+    private void logStoreFailure(RuntimeException e) {
+        int c = storeFailures.incrementAndGet();
+        if (c == 1 || c % 100 == 0) {
+            log.warn("[quota] 外部配额存储不可用（第 {} 次），已降级为本地计数: {}", c, e.toString());
+        }
     }
 
     private static String key(Scope scope, String openid) {

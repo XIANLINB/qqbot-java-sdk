@@ -15,9 +15,6 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,11 +58,11 @@ public final class MediaLibraryApi implements AutoCloseable {
             "image/png", "image/jpeg", "image/gif", "image/webp");
 
     private final ApiCall api;
-    private final Duration connectTimeout;
-    private final Duration requestTimeout;
-    /** 直传专用通道：真实 JdkTransport 时首次使用按素材超时创建；测试替身时复用 */
-    private volatile Transport uploadTransport;
-    private volatile boolean ownsUploadTransport;
+    /**
+     * 直传通道：复用 {@link ApiCall#transport()}（同一个 HttpClient / 连接池），
+     * 只在是 JDK 实现时换成「同 client + 素材请求超时」的视图；不新建 client，也不负责关闭。
+     */
+    private final Transport uploadTransport;
     /** 机器人标识（日志用），可 null */
     private final Supplier<String> botTagSupplier;
     /** Bot 级日志配置；null 使用静态默认 */
@@ -80,8 +77,8 @@ public final class MediaLibraryApi implements AutoCloseable {
 
     /**
      * @param api            鉴权调用器
-     * @param connectTimeout 直传连接超时
-     * @param requestTimeout 直传单次超时
+     * @param connectTimeout 连接超时（沿用共享 client，仅为签名兼容保留）
+     * @param requestTimeout 直传单次请求超时
      */
     public MediaLibraryApi(ApiCall api, Duration connectTimeout, Duration requestTimeout) {
         this(api, connectTimeout, requestTimeout, null);
@@ -89,8 +86,8 @@ public final class MediaLibraryApi implements AutoCloseable {
 
     /**
      * @param api            鉴权调用器
-     * @param connectTimeout 直传连接超时
-     * @param requestTimeout 直传单次超时
+     * @param connectTimeout 连接超时（沿用共享 client，仅为签名兼容保留）
+     * @param requestTimeout 直传单次请求超时
      * @param botTagSupplier 机器人标识（日志用），可为 null
      */
     public MediaLibraryApi(ApiCall api, Duration connectTimeout, Duration requestTimeout,
@@ -100,8 +97,8 @@ public final class MediaLibraryApi implements AutoCloseable {
 
     /**
      * @param api            鉴权调用器
-     * @param connectTimeout 直传连接超时
-     * @param requestTimeout 直传单次超时
+     * @param connectTimeout 连接超时（沿用共享 client，仅为签名兼容保留）
+     * @param requestTimeout 直传单次请求超时
      * @param botTagSupplier 机器人标识（日志用）
      * @param logConfig      Bot 级日志配置；null 使用静态默认
      */
@@ -109,41 +106,21 @@ public final class MediaLibraryApi implements AutoCloseable {
                            Supplier<String> botTagSupplier,
                            com.xuanji.qqbot.log.LogConfig logConfig) {
         this.api = api;
-        this.connectTimeout = connectTimeout == null ? Duration.ofSeconds(60) : connectTimeout;
-        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(60) : requestTimeout;
+        Duration timeout = requestTimeout == null ? Duration.ofSeconds(60) : requestTimeout;
         Transport base = api.transport();
-        if (!(base instanceof Transport.JdkTransport)) {
-            this.uploadTransport = base;
-        }
+        this.uploadTransport = base instanceof Transport.JdkTransport jdk
+                ? jdk.withRequestTimeout(timeout)
+                : base;
         this.botTagSupplier = botTagSupplier;
         this.logConfig = logConfig;
     }
 
-    /** 首次直传才创建独立 client，避免只用 OpenAPI 的 Bot 多一个 HttpClient。 */
-    private Transport uploadTransport() {
-        Transport current = uploadTransport;
-        if (current != null) {
-            return current;
-        }
-        synchronized (this) {
-            if (uploadTransport == null) {
-                uploadTransport = new Transport.JdkTransport(connectTimeout, requestTimeout);
-                ownsUploadTransport = true;
-            }
-            return uploadTransport;
-        }
-    }
-
+    /**
+     * 无需释放：直传复用 Bot 的媒体 HttpClient，其生命周期由 Bot 统一管理。
+     * 保留 {@link AutoCloseable} 只为签名兼容。
+     */
     @Override
     public void close() {
-        Transport current = uploadTransport;
-        if (ownsUploadTransport && current != null) {
-            try {
-                current.close();
-            } catch (RuntimeException ignored) {
-                // 关闭失败不影响进程退出
-            }
-        }
     }
 
     private String botTag() {
@@ -167,7 +144,7 @@ public final class MediaLibraryApi implements AutoCloseable {
     }
 
     /**
-     * 上传本地文件一步到位。
+     * 上传本地文件一步到位。读取前先按大小校验，避免把超大文件整读进内存。
      *
      * @param file 图片文件
      * @return 上传结果
@@ -177,6 +154,16 @@ public final class MediaLibraryApi implements AutoCloseable {
             throw new IllegalArgumentException("file 不能为空");
         }
         try {
+            if (!Files.isRegularFile(file)) {
+                throw new IllegalArgumentException("不是普通文件: " + file);
+            }
+            long size = Files.size(file);
+            if (size <= 0) {
+                throw new IllegalArgumentException("图片文件为空: " + file);
+            }
+            if (size > MAX_IMAGE_BYTES) {
+                throw new IllegalArgumentException("图片超过 10MB 上限: " + size + " 字节");
+            }
             return upload(Files.readAllBytes(file), file.getFileName().toString());
         } catch (IOException e) {
             throw new QqBotException("读取素材文件失败: " + file, e);
@@ -314,12 +301,9 @@ public final class MediaLibraryApi implements AutoCloseable {
                 .field("类型", contentType)
                 .field("大小", data.length + "B");
         long start = System.nanoTime();
-        // 直传走 Transport（与 OpenAPI 同一条通道），但使用素材上传自己的请求超时；
-        // 共享同一个 HttpClient，只替换 per-request timeout 视图。
-        Transport upload = uploadTransport();
-        if (upload instanceof Transport.JdkTransport jdk) {
-            upload = jdk.withRequestTimeout(requestTimeout);
-        }
+        // 直传与 OpenAPI 共用同一个 HttpClient（连接池/selector 线程都复用），
+        // 只是把单次请求超时换成素材上传的配置。
+        Transport upload = uploadTransport;
         Transport.RawResponse resp = upload.exchange(new Transport.RawRequest(
                 "PUT", URI.create(presignedUrl), java.util.Map.of("Content-Type", contentType), data));
         if (resp == null) {

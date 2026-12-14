@@ -111,6 +111,40 @@ class TokenSourceTest {
         assertEquals(2, t.calls.get());
     }
 
+    /**
+     * 普通请求的 401 触发的失效<b>不能</b>清掉刷新失败的退避窗口：
+     * 否则并发的一批 401 会各自去打一次 token 端点，把「token 端点故障」放大成雪崩。
+     */
+    @Test
+    void invalidateKeepsRefreshFailureBackoff() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicBoolean fail = new AtomicBoolean(false);
+        Transport transport = request -> {
+            int n = calls.incrementAndGet();
+            if (fail.get()) {
+                throw new com.xuanji.qqbot.exception.TransportException("token endpoint down");
+            }
+            return new Transport.RawResponse(200, Map.of(),
+                    "{\"access_token\":\"tk\",\"expires_in\":\"7200\"}".getBytes(StandardCharsets.UTF_8));
+        };
+        TokenSource src = new TokenSource(transport, QqBotOptions.defaults(new Credentials("id", "secret")));
+        assertEquals("tk", src.accessToken());
+        assertEquals(1, calls.get());
+
+        fail.set(true);
+        src.invalidate();
+        RuntimeException first = org.junit.jupiter.api.Assertions.assertThrows(
+                com.xuanji.qqbot.exception.TransportException.class, src::accessToken);
+        assertEquals(2, calls.get());
+
+        // 又一次「401 → 失效」：退避窗口仍在，不该重新打 token 端点
+        src.invalidate();
+        RuntimeException second = org.junit.jupiter.api.Assertions.assertThrows(
+                com.xuanji.qqbot.exception.TransportException.class, src::accessToken);
+        assertEquals(2, calls.get(), "失效缓存不应重置刷新失败退避（否则并发 401 会各打一次 token 端点）");
+        org.junit.jupiter.api.Assertions.assertSame(first, second, "退避期内应直接抛出上次的失败");
+    }
+
     @Test
     void failedRefreshIsSingleFlightForWaiters() throws Exception {
         AtomicInteger calls = new AtomicInteger();

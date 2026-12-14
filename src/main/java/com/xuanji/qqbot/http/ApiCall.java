@@ -36,6 +36,13 @@ import java.util.function.Supplier;
  */
 public final class ApiCall {
     private static final Logger log = LoggerFactory.getLogger(ApiCall.class);
+    /**
+     * 明确的「token 失效，换票可解」错误码。
+     * <p>
+     * 官方的鉴权类错误码里，绝大多数是配置问题（100007 AppID 无效、100016 appId/secret 错、
+     * 11251/11261 缺 appid）或接口权限问题（交给 PermissionException），换票只会白白打 token 端点。
+     */
+    private static final java.util.Set<Integer> TOKEN_INVALID_CODES = java.util.Set.of(11243, 11244);
 
     private final Transport transport;
     private final URI baseUri;
@@ -193,8 +200,10 @@ public final class ApiCall {
                     .field("尝试", i > 1 ? i + "/" + attempts : null);
             logRequest(method, path, action, body);
             long start = System.nanoTime();
+            String tokenUsed = null;
             try {
-                Transport.RawResponse raw = exchangeRaw(method, path, body);
+                tokenUsed = tokenSupplier.get();
+                Transport.RawResponse raw = exchangeRaw(method, path, body, tokenUsed);
                 T result = decode(raw, type, method + " " + path);
                 entry.http(raw.status()).cost(elapsedMs(start));
                 appendResult(entry, result);
@@ -202,7 +211,7 @@ public final class ApiCall {
                 return result;
             } catch (ApiException e) {
                 if (e instanceof AuthException) {
-                    onAuthFailure();
+                    onAuthFailure(tokenUsed, e);
                 }
                 entry.http(e.httpStatus()).cost(elapsedMs(start))
                         .field("trace_id", e.traceId())
@@ -299,10 +308,14 @@ public final class ApiCall {
      * @return 原始响应
      */
     public Transport.RawResponse exchangeRaw(String method, String path, Object body) {
+        return exchangeRaw(method, path, body, tokenSupplier.get());
+    }
+
+    private Transport.RawResponse exchangeRaw(String method, String path, Object body, String accessToken) {
         URI uri = baseUri.resolve(path.startsWith("/") ? path : "/" + path);
         Map<String, String> headers = new LinkedHashMap<>();
         // 官方：Authorization: QQBot {ACCESS_TOKEN}
-        headers.put("Authorization", "QQBot " + tokenSupplier.get());
+        headers.put("Authorization", "QQBot " + accessToken);
         byte[] payload = null;
         if (body != null) {
             payload = Json.writeBytes(body);
@@ -343,14 +356,62 @@ public final class ApiCall {
         return botTagSupplier == null ? "" : String.valueOf(botTagSupplier.get());
     }
 
-    private void onAuthFailure() {
-        if (authFailureHook == null) {
+    /**
+     * 鉴权失败处理：只在「确实是当前 token 失效」时让缓存失效。
+     * <p>
+     * 三个收敛点：
+     * <ol>
+     *   <li>这些错误换票也没用（AppID/AppSecret 配错、接口权限、系统错误），不失效缓存；</li>
+     *   <li>请求发出用的 token 已经和缓存的不是同一个（别的线程刚换过票），不失效缓存；</li>
+     *   <li>连 token 都没取到（token 端点失败），没有可失效的对象。</li>
+     * </ol>
+     *
+     * @param failedToken 本次请求实际使用的 token；取 token 就失败时为 null
+     * @param failure     鉴权异常
+     */
+    private void onAuthFailure(String failedToken, ApiException failure) {
+        if (authFailureHook == null || failedToken == null) {
+            return;
+        }
+        if (!isTokenInvalid(failure)) {
+            log.debug("[{}][OUT] 鉴权失败但不是 token 失效（err_code={}），保留 token 缓存",
+                    botTag(), failure.errCode());
+            return;
+        }
+        String current = currentTokenOrNull();
+        if (current != null && !current.equals(failedToken)) {
+            log.debug("[{}][OUT] 鉴权失败针对的是旧 token（缓存已刷新），不再失效",
+                    botTag());
             return;
         }
         try {
             authFailureHook.run();
         } catch (RuntimeException e) {
             log.debug("[OUT] 鉴权失败回调异常，已忽略: {}", e.toString());
+        }
+    }
+
+    /**
+     * @param failure 鉴权异常
+     * @return true 表示「换一张票就能解决」的 token 失效
+     */
+    static boolean isTokenInvalid(ApiException failure) {
+        if (failure == null) {
+            return false;
+        }
+        if (TOKEN_INVALID_CODES.contains(failure.errCode())) {
+            return true;
+        }
+        // 没有 err_code 的纯 HTTP 401（decode 的兜底分支）：只可能是 token 本身失效
+        return failure.errCode() == 0 && failure.httpStatus() == 401;
+    }
+
+    /** @return 当前缓存 token；取不到（token 端点故障/退避中）返回 null */
+    private String currentTokenOrNull() {
+        try {
+            return tokenSupplier.get();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -413,8 +474,8 @@ public final class ApiCall {
             Object url = map.get("url");
             if (url != null) {
                 sb.append("[内容=").append(truncate(String.valueOf(url))).append(']');
-            } else if (map.get("base64") != null) {
-                sb.append("[Base64数据]");
+            } else if (map.get("file_data") != null) {
+                sb.append("[二进制数据]");
             }
             return sb.toString();
         }
@@ -503,6 +564,7 @@ public final class ApiCall {
                 case "restrict_chat_setting" -> "GET".equals(m) ? "查询禁言设置" : scope + "禁言";
                 case "join_request_list" -> "查询入群申请";
                 case "approval_join_request" -> "入群审批";
+                case "announces" -> "查询群公告";
                 default -> scope + "接口 " + m + " " + resource;
             };
         }
@@ -582,8 +644,14 @@ public final class ApiCall {
                 default -> "查询日程";
             };
         }
-        if (p_has(path, "/audio")) {
+        if (p_has(path, "/mic")) {
             return "PUT".equals(method) ? "机器人上麦" : "机器人下麦";
+        }
+        if (p_has(path, "/audio")) {
+            return "POST".equals(method) ? "音频控制" : "音频接口";
+        }
+        if (p_has(path, "/message/setting")) {
+            return "查询频道消息频率设置";
         }
         if (p_has(path, "/mute")) {
             return "PATCH".equals(method) ? "频道禁言" : "禁言";

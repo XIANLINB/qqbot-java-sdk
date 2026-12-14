@@ -85,12 +85,65 @@ class ChannelApiTest {
         FakeTransport t = new FakeTransport();
         ChannelApi api = api(t);
         api.addMemberRole("G1", "10001", "R1");
-        api.putChannelPermission("C1", "10001", "1", "2", 0);
+        api.addMemberRole("G1", "10001", "5", "C1");
+        api.putUserPermission("C1", "10001", "1", "2");
+        api.putRolePermission("C1", "R1", "1", "2");
         api.muteMember("G1", "10001", 600);
+
         assertEquals("/guilds/G1/members/10001/roles/R1", t.requests.get(0).uri().getPath());
         assertEquals("PUT", t.requests.get(0).method());
-        assertEquals("/channels/C1/permissions/10001", t.requests.get(1).uri().getPath());
-        assertEquals("PATCH", t.requests.get(2).method());
-        assertTrue(new String(t.requests.get(2).body(), StandardCharsets.UTF_8).contains("mute_seconds"));
+        assertEquals("/guilds/G1/members/10001/roles/5", t.requests.get(1).uri().getPath());
+        assertTrue(new String(t.requests.get(1).body(), StandardCharsets.UTF_8)
+                .contains("\"channel\":{\"id\":\"C1\"}"));
+        assertEquals("/channels/C1/members/10001/permissions", t.requests.get(2).uri().getPath());
+        assertEquals("PUT", t.requests.get(2).method());
+        assertEquals("/channels/C1/roles/R1/permissions", t.requests.get(3).uri().getPath());
+        assertEquals("PATCH", t.requests.get(4).method());
+        assertTrue(new String(t.requests.get(4).body(), StandardCharsets.UTF_8).contains("mute_seconds"));
     }
+
+    @Test
+    void channelMarkdownUsesObjectPayload() {
+        FakeTransport t = new FakeTransport();
+        api(t).sendMarkdown("C1", "# 标题", "M1");
+        String body = new String(t.requests.get(0).body(), StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"markdown\":{\"content\":\"# 标题\"}"));
+        assertTrue(body.contains("\"msg_id\":\"M1\""));
+    }
+
+    @Test
+    void scheduleUsesChannelPathAndWrapsBody() {
+        FakeTransport t = new FakeTransport();
+        ChannelApi api = api(t);
+        api.schedules("C1", 1000L);
+        api.createSchedule("C1", Map.of("name", "会议", "start_timestamp", "1000"));
+        api.updateSchedule("C1", "S1", Map.of("name", "新会议"));
+        api.deleteSchedule("C1", "S1");
+
+        assertEquals("/channels/C1/schedules", t.requests.get(0).uri().getPath());
+        assertTrue(t.requests.get(0).uri().getQuery().contains("since=1000"));
+        assertEquals("/channels/C1/schedules", t.requests.get(1).uri().getPath());
+        String createBody = new String(t.requests.get(1).body(), StandardCharsets.UTF_8);
+        assertTrue(createBody.contains("\"schedule\":{"));
+        assertEquals("/channels/C1/schedules/S1", t.requests.get(2).uri().getPath());
+        assertEquals("DELETE", t.requests.get(3).method());
+    }
+
+    @Test
+    void audioUsesMicAndControlUsesAudio() {
+        FakeTransport t = new FakeTransport();
+        ChannelApi api = api(t);
+        api.joinAudio("C1");
+        api.leaveAudio("C1");
+        api.controlAudio("C1", "https://e.com/a.mp3", "hi", 0);
+
+        assertEquals("/channels/C1/mic", t.requests.get(0).uri().getPath());
+        assertEquals("PUT", t.requests.get(0).method());
+        assertEquals("/channels/C1/mic", t.requests.get(1).uri().getPath());
+        assertEquals("DELETE", t.requests.get(1).method());
+        assertEquals("/channels/C1/audio", t.requests.get(2).uri().getPath());
+        assertEquals("POST", t.requests.get(2).method());
+    }
+
+
 }

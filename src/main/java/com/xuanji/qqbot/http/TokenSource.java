@@ -162,13 +162,14 @@ public final class TokenSource {
 
     /**
      * 主动让缓存 token 失效（例如接口返回 401）。下一次 {@link #accessToken()} 会重新获取。
+     * <p>
+     * 只清 token，<b>不动刷新失败的退避窗口</b>：普通请求的鉴权失败绝大多数只是 token 过期，
+     * 此时清掉退避会让并发的一批 401 各自去打一次 token 端点（100001 频控），
+     * 反而把「token 端点正在故障」放大成雪崩。
      */
     public void invalidate() {
         synchronized (lock) {
             cached = null;
-            lastFailure = null;
-            retryAfterEpochMs = 0L;
-            failureCount = 0;
             if (tokenStore != null) {
                 try {
                     tokenStore.remove(appId);

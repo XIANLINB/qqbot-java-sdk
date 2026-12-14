@@ -63,7 +63,19 @@ public record PostMessage(
      * @return 消息体
      */
     public static PostMessage markdown(String content) {
-        return new PostMessage(MsgType.MARKDOWN.code(), null, Markdown.of(content), null,
+        return markdown(content, null);
+    }
+
+    /**
+     * Markdown 消息，可选择图片转存失败时中断发送。
+     *
+     * @param content                  Markdown
+     * @param forceVerifyImageResource true=图片转存失败时返回错误且不发送，null=默认 false
+     * @return 消息体
+     */
+    public static PostMessage markdown(String content, Boolean forceVerifyImageResource) {
+        return new PostMessage(MsgType.MARKDOWN.code(), null,
+                Markdown.of(content, forceVerifyImageResource), null,
                 null, null, null, null, null, null, null, null, null);
     }
 
@@ -75,7 +87,21 @@ public record PostMessage(
      * @return 消息体
      */
     public static PostMessage markdownWithKeyboard(String content, Keyboard keyboard) {
-        return new PostMessage(MsgType.MARKDOWN.code(), null, Markdown.of(content), keyboard,
+        return markdownWithKeyboard(content, keyboard, null);
+    }
+
+    /**
+     * Markdown + 键盘，可选择图片转存失败时中断发送。
+     *
+     * @param content                  Markdown
+     * @param keyboard                 键盘
+     * @param forceVerifyImageResource true=图片转存失败时返回错误且不发送
+     * @return 消息体
+     */
+    public static PostMessage markdownWithKeyboard(String content, Keyboard keyboard,
+                                                   Boolean forceVerifyImageResource) {
+        return new PostMessage(MsgType.MARKDOWN.code(), null,
+                Markdown.of(content, forceVerifyImageResource), keyboard,
                 null, null, null, null, null, null, null, null, null);
     }
 

@@ -89,7 +89,21 @@ public final class MessageApi {
      * @return 发送结果
      */
     public MessageIdResult postC2cMarkdown(String userOpenid, String markdown, Reply reply) {
-        PostMessage msg = PostMessage.markdown(markdown);
+        return postC2cMarkdown(userOpenid, markdown, reply, null);
+    }
+
+    /**
+     * 发送单聊 Markdown，可选择图片转存失败时中断发送。
+     *
+     * @param userOpenid               用户 OpenID
+     * @param markdown                 Markdown
+     * @param reply                    被动回复信息，可 null
+     * @param forceVerifyImageResource true=图片转存失败时返回错误且不发送
+     * @return 发送结果
+     */
+    public MessageIdResult postC2cMarkdown(String userOpenid, String markdown, Reply reply,
+                                           Boolean forceVerifyImageResource) {
+        PostMessage msg = PostMessage.markdown(markdown, forceVerifyImageResource);
         if (reply != null) {
             msg = reply.apply(msg);
         }
@@ -128,7 +142,8 @@ public final class MessageApi {
      * 流式发送单聊消息。
      * <p>
      * 首片（无 stream_msg_id）返回的 id 为后续分片的 stream_msg_id。
-     * input_state：1=生成中，10=结束；index 从 0 递增。
+     * index 从 0 递增；input_state 只表示生成中/结束（1/10），
+     * input_mode 才决定 content_raw 是增量（append）还是全量（replace）。
      *
      * @param userOpenid 用户 OpenID
      * @param message    流式消息请求体
@@ -142,23 +157,24 @@ public final class MessageApi {
     }
 
     /**
-     * 流式发单段 Markdown 的便捷方法。
+     * 流式发单聊分片（自动选择合法的 input_mode）。
+     * <p>
+     * 首片走 replace（全量=本片），续片走 append（本片为增量）；
+     * 结束片（{@code finished=true}）沿用同一条链路，走 append 收尾——只携带本片增量，
+     * 已下发正文不受影响。若首片和结束片是同一帧（streamMsgId 为空），则用 replace 单帧完成。
      *
      * @param userOpenid  用户 OpenID
      * @param streamMsgId 流式消息 ID；首片传 null
      * @param index       分片序号，从 0 递增
-     * @param markdown    本片 Markdown 内容
+     * @param markdown    本片 Markdown 内容（增量；单帧完成时为全量）
      * @param msgId       被动回复的原消息 id
      * @param finished    true 表示结束片（input_state=10）
      * @return 流式发送结果
      */
     public StreamMessageResult streamC2cChunk(String userOpenid, String streamMsgId, int index,
                                               String markdown, String msgId, boolean finished) {
-        StreamMessage msg = finished
-                ? StreamMessage.finish(streamMsgId, index, markdown, StreamMessage.CONTENT_MARKDOWN, msgId, 1)
-                : streamMsgId == null
-                ? StreamMessage.first(markdown, StreamMessage.CONTENT_MARKDOWN, msgId, 1)
-                : StreamMessage.append(streamMsgId, index, markdown, StreamMessage.CONTENT_MARKDOWN, msgId, 1);
+        StreamMessage msg = StreamMessage.chunk(streamMsgId, index, markdown,
+                StreamMessage.CONTENT_MARKDOWN, msgId, 1, finished);
         return postC2cStream(userOpenid, msg);
     }
 
@@ -213,7 +229,21 @@ public final class MessageApi {
      * @return 发送结果
      */
     public MessageIdResult postGroupMarkdown(String groupOpenid, String markdown, Reply reply) {
-        PostMessage msg = PostMessage.markdown(markdown);
+        return postGroupMarkdown(groupOpenid, markdown, reply, null);
+    }
+
+    /**
+     * 发送群聊 Markdown，可选择图片转存失败时中断发送。
+     *
+     * @param groupOpenid              群 OpenID
+     * @param markdown                 Markdown
+     * @param reply                    被动回复信息，可 null
+     * @param forceVerifyImageResource true=图片转存失败时返回错误且不发送
+     * @return 发送结果
+     */
+    public MessageIdResult postGroupMarkdown(String groupOpenid, String markdown, Reply reply,
+                                             Boolean forceVerifyImageResource) {
+        PostMessage msg = PostMessage.markdown(markdown, forceVerifyImageResource);
         if (reply != null) {
             msg = reply.apply(msg);
         }

@@ -1,5 +1,7 @@
 package com.xuanji.qqbot.event;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.xuanji.qqbot.model.channel.ChannelModels;
 import com.xuanji.qqbot.model.message.User;
 
 import java.util.List;
@@ -22,8 +24,21 @@ public record ChannelMessageEvent(
         User author,
         String timestamp,
         Boolean directMessage,
-        List<User> mentions
+        List<User> mentions,
+        Integer seq,
+        ChannelModels.Member member,
+        JsonNode raw
 ) implements Event {
+
+    /**
+     * 兼容 1.1.x 的 10 参数构造。
+     */
+    public ChannelMessageEvent(String type, String eventEnvelopeId, String id, String channelId,
+                               String guildId, String content, User author, String timestamp,
+                               Boolean directMessage, List<User> mentions) {
+        this(type, eventEnvelopeId, id, channelId, guildId, content, author, timestamp,
+                directMessage, mentions, null, null, null);
+    }
 
     @Override
     public String eventId() {

@@ -2,7 +2,7 @@ package com.xuanji.qqbot.event;
 
 /**
  * 已知事件类型名（payload 字段 t）。
- * 本期范围：单聊全部 + 群聊全部 + 互动；不含频道。
+ * 覆盖单聊、群聊、互动、频道、论坛、音频与审核。
  */
 public final class EventType {
     /** 网关就绪 */
@@ -45,6 +45,16 @@ public final class EventType {
     public static final String GROUP_JOIN_REQUEST = "GROUP_JOIN_REQUEST";
     /** 按钮等互动 */
     public static final String INTERACTION_CREATE = "INTERACTION_CREATE";
+
+    // ---- 群机器人状态 / 权限事件（2026-12-11 新增，intent 1<<25）----
+    /** 机器人主动消息开关变更 */
+    public static final String GROUP_BOT_PROACTIVE_MSG_CHANGE = "GROUP_BOT_PROACTIVE_MSG_CHANGE";
+    /** 机器人接收消息范围变更 */
+    public static final String GROUP_BOT_RECV_SCOPE_CHANGE = "GROUP_BOT_RECV_SCOPE_CHANGE";
+    /** 群成员角色变更（机器人被设为/取消管理员） */
+    public static final String GROUP_MEMBER_ROLE_CHANGE = "GROUP_MEMBER_ROLE_CHANGE";
+    /** 机器人管理员权限变更 */
+    public static final String GROUP_BOT_PERMISSION_CHANGE = "GROUP_BOT_PERMISSION_CHANGE";
 
     // ---- 频道（频道域，API 走 /guilds、/channels；事件需要频道 intents）----
     /** 频道里 @机器人 消息（PUBLIC_GUILD_MESSAGES 1&lt;&lt;30） */

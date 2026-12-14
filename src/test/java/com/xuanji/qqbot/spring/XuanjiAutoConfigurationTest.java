@@ -96,4 +96,47 @@ class XuanjiAutoConfigurationTest {
         assertThrows(IllegalStateException.class,
                 () -> XuanjiAutoConfiguration.validateBotEntries(java.util.List.of(e), "/hook"));
     }
+
+    /**
+     * 事件线程池拒绝时必须抛 {@link RejectedExecutionException}：
+     * {@code Events.dispatch} 靠捕获它改在收包线程同步执行，吞掉就会静默丢事件、pending 泄漏。
+     */
+    @Test
+    void eventExecutorRejectsInsteadOfSwallowing() throws Exception {
+        XuanjiProperties props = new XuanjiProperties();
+        props.getEvent().setPoolSize(1);
+        props.getEvent().setQueueCapacity(1);
+        java.util.concurrent.ExecutorService pool = new XuanjiAutoConfiguration().xuanjiEventExecutor(props);
+        assertNotNull(pool);
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            pool.execute(() -> {
+                running.countDown();
+                try {
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(running.await(5, java.util.concurrent.TimeUnit.SECONDS), "占位任务未开始执行");
+            pool.execute(() -> {
+                // 占满唯一队列位
+            });
+            assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                    () -> pool.execute(() -> {
+                    }));
+
+            // 端到端：被拒后事件改在调用线程同步执行，不会丢、也不会悬着
+            com.xuanji.qqbot.event.Events events = new com.xuanji.qqbot.event.Events(pool);
+            java.util.concurrent.atomic.AtomicInteger handled = new java.util.concurrent.atomic.AtomicInteger();
+            events.on(com.xuanji.qqbot.event.GroupMemberAdd.class, e -> handled.incrementAndGet());
+            events.dispatch(new com.xuanji.qqbot.event.GroupMemberAdd("G1", null, "M1", 0L, "ENV1"));
+            assertEquals(1, handled.get(), "线程池拒绝后事件应在当前线程执行完");
+            assertEquals(0, events.pendingEvents(), "同步兜底后 pending 应归零");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
 }

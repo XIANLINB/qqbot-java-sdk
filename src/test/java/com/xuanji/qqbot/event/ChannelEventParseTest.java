@@ -209,5 +209,29 @@ class ChannelEventParseTest {
                 parse(EventType.MESSAGE_AUDIT_PASS, "{\"guild_id\":\"G1\",\"channel_id\":\"C1\"}"));
         assertEquals("C1", audit.channelId());
         assertNull(audit.authorId());
+
+        ChannelRawEvent auditedMessage = assertInstanceOf(ChannelRawEvent.class,
+                parse(EventType.MESSAGE_AUDIT_PASS, """
+                        {"guild_id":"G1","channel_id":"C1","message_id":"M_AUDIT",
+                         "audit_id":"A1","audit_time":"2026-12-14T00:00:00+08:00"}
+                        """));
+        assertEquals("M_AUDIT", auditedMessage.messageId());
+    }
+
+    @Test
+    void channelMessageCarriesSeqMemberAndRaw() throws Exception {
+        ChannelMessageEvent event = assertInstanceOf(ChannelMessageEvent.class,
+                parse(EventType.AT_MESSAGE_CREATE, """
+                        {"id":"M1","channel_id":"C1","guild_id":"G1","content":"hi",
+                         "timestamp":"2026-12-14T00:00:00+08:00","seq":42,
+                         "author":{"id":"U1","username":"用户"},
+                         "member":{"nick":"群昵称","joined_at":"2026-12-01T00:00:00+08:00",
+                                   "roles":["R1"]},
+                         "mentions":[{"id":"U2","username":"被@用户"}],
+                         "extra_field":"kept"}
+                        """));
+        assertEquals(42, event.seq());
+        assertEquals("群昵称", event.member().nick());
+        assertEquals("kept", event.raw().path("extra_field").asText());
     }
 }

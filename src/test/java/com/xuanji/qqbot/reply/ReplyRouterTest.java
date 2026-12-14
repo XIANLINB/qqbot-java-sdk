@@ -18,7 +18,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 回复路由：同一入口 {@code bot.reply(event, ...)} 在四个域打到不同接口，
@@ -130,17 +132,53 @@ class ReplyRouterTest {
                 """);
         bot.reply((com.xuanji.qqbot.event.Event) e, OutgoingMessage.markdown("# 标题"));
         assertEquals("/channels/C8/messages", t.lastPath());
-        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"markdown\":\"# 标题\""),
-                "频道 Markdown 不能降级成 content");
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"markdown\":{\"content\":\"# 标题\"}"),
+                "频道 Markdown 必须是 MessageMarkdown 对象");
         org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"msg_id\":\"M8\""));
     }
 
     @Test
-    void forumEventsCannotReply() throws Exception {
+    void forumEventsReplyWithEventId() throws Exception {
         var e = (ForumEvent) event(EventType.FORUM_THREAD_CREATE, """
                 {"guild_id":"G7","channel_id":"C7","author_id":"U7","thread_info":{"thread_id":"T7"}}
                 """);
-        assertThrows(UnsupportedOperationException.class,
-                () -> bot.reply(e, OutgoingMessage.text("收到")));
+        bot.reply(e, OutgoingMessage.text("收到"));
+        assertEquals("/channels/C7/messages", t.lastPath());
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"event_id\":\"ENV\""));
+        org.junit.jupiter.api.Assertions.assertFalse(t.lastBody().contains("\"msg_id\""));
+    }
+
+    @Test
+    void reactionEventRepliesWithEventIdAndChannel() throws Exception {
+        var e = (com.xuanji.qqbot.event.Event) event(EventType.MESSAGE_REACTION_ADD, """
+                {"user_id":"U1","guild_id":"G1","channel_id":"C1","target":{"id":"M1","type":0}}
+                """);
+        bot.reply(e, OutgoingMessage.text("收到"));
+        assertEquals("/channels/C1/messages", t.lastPath());
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"event_id\":\"ENV\""));
+    }
+
+    @Test
+    void directMessageArkWithEventIdUsesEventId() throws Exception {
+        var e = event(EventType.DIRECT_MESSAGE_CREATE, """
+                {"channel_id":"C4","guild_id":"DG4","content":"","direct_message":true,
+                 "author":{"id":"U4"}}
+                """);
+        bot.reply((com.xuanji.qqbot.event.Event) e,
+                OutgoingMessage.ark(new com.xuanji.qqbot.model.message.ArkMsg(23, null)));
+
+        assertEquals("/dms/DG4/messages", t.lastPath());
+        assertTrue(t.lastBody().contains("\"event_id\":\"ENV\""));
+        assertFalse(t.lastBody().contains("\"msg_id\""));
+    }
+
+    @Test
+    void channelArkGoesThroughArkField() throws Exception {
+        var e = (com.xuanji.qqbot.event.Event) event(EventType.AT_MESSAGE_CREATE, """
+                {"id":"M9","channel_id":"C9","guild_id":"G9","content":"","author":{"id":"U9"}}
+                """);
+        bot.reply(e, OutgoingMessage.ark(new com.xuanji.qqbot.model.message.ArkMsg(23, null)));
+        assertEquals("/channels/C9/messages", t.lastPath());
+        org.junit.jupiter.api.Assertions.assertTrue(t.lastBody().contains("\"ark\""));
     }
 }

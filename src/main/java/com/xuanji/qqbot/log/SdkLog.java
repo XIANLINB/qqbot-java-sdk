@@ -28,13 +28,13 @@ import java.util.Map;
  * 让控制台/监控拿到同一次调用的结构化记录。
  */
 public final class SdkLog {
-    /** 慢处理阈值（毫秒）；<=0 表示不检测 */
+    /** 慢处理阈值（毫秒）；&lt;=0 表示不检测 */
     private static volatile long slowThresholdMs = 1000L;
     /** 是否输出成功日志 */
     private static volatile boolean successEnabled = true;
     /** 结构化出口 */
     private static volatile SdkLogSink sink;
-    /** 原始报文单条最大字符数；<=0 不截断 */
+    /** 原始报文单条最大字符数；&lt;=0 不截断 */
     private static volatile int rawMaxLength = 4000;
 
     private SdkLog() {
@@ -61,7 +61,7 @@ public final class SdkLog {
     /**
      * 慢处理阈值：耗时超过该值时额外打一条 SLOW 告警。
      *
-     * @param ms 毫秒；<=0 关闭
+     * @param ms 毫秒；&lt;=0 关闭
      */
     public static void setSlowThresholdMs(long ms) {
         slowThresholdMs = ms;

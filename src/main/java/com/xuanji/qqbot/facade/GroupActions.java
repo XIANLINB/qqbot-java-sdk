@@ -7,6 +7,8 @@ import com.xuanji.qqbot.event.Event;
 import com.xuanji.qqbot.event.GroupMessageCreate;
 import com.xuanji.qqbot.model.group.BatchRemoveMembersResult;
 import com.xuanji.qqbot.model.group.BlacklistPage;
+import com.xuanji.qqbot.model.group.GroupAnnouncement;
+import com.xuanji.qqbot.model.group.GroupAnnouncementPage;
 import com.xuanji.qqbot.model.group.GroupBotState;
 import com.xuanji.qqbot.model.group.GroupInfo;
 import com.xuanji.qqbot.model.group.GroupMember;
@@ -249,7 +251,7 @@ public final class GroupActions {
      * @return 移除结果
      */
     public BatchRemoveMembersResult kickMembers(String groupOpenid, List<String> memberOpenids) {
-        return groupAdminApi.batchRemoveMembers(groupOpenid, memberOpenids, false);
+        return groupAdminApi.batchRemoveMembers(groupOpenid, memberOpenids);
     }
 
     /**
@@ -286,6 +288,21 @@ public final class GroupActions {
     /** @param groupOpenid 群 @return 机器人群内状态 */
     public GroupBotState botState(String groupOpenid) {
         return groupAdminApi.getBotState(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @return 群公告迭代器（单页 10 条） */
+    public Iterable<GroupAnnouncement> announcements(String groupOpenid) {
+        return groupAdminApi.announcementPages(groupOpenid);
+    }
+
+    /** @param groupOpenid 群 @param limit 每页条数（默认 10，最大 50） @return 群公告迭代器 */
+    public Iterable<GroupAnnouncement> announcements(String groupOpenid, Integer limit) {
+        return groupAdminApi.announcementPages(groupOpenid, limit);
+    }
+
+    /** @param groupOpenid 群 @param cursor 游标 @param limit 条数 @return 群公告页 */
+    public GroupAnnouncementPage announcePage(String groupOpenid, String cursor, Integer limit) {
+        return groupAdminApi.listAnnounces(groupOpenid, cursor, limit);
     }
 
     /** @param groupOpenid 群 @param cursor 游标 @return 成员页 */
@@ -335,7 +352,12 @@ public final class GroupActions {
 
     /** @param groupOpenid 群 @return 申请迭代器 */
     public Iterable<JoinRequestPage.JoinRequest> joinRequestPages(String groupOpenid) {
-        return groupAdminApi.joinRequestPages(groupOpenid, 100);
+        return joinRequestPages(groupOpenid, 50);
+    }
+
+    /** @param groupOpenid 群 @param limit 每页条数，官方最大 50 @return 申请迭代器 */
+    public Iterable<JoinRequestPage.JoinRequest> joinRequestPages(String groupOpenid, Integer limit) {
+        return groupAdminApi.joinRequestPages(groupOpenid, limit);
     }
 
     /** @param groupOpenid 群 @param memberOpenid 成员 @param joinRequestId 申请 id */
