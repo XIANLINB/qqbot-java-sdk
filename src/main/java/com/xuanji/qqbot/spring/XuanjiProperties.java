@@ -604,12 +604,22 @@ public class XuanjiProperties {
      * 默认不重试 POST（发消息非幂等），只在调用方确认幂等时打开 {@code retry-post}。
      */
     public static class Retry {
+        /** 重试模式：legacy（1.x 兼容默认）或 official（官方 20261218 严格规则） */
+        private String mode = "legacy";
         /** 额外重试次数，默认 2；0=不重试 */
         private int maxRetries = 2;
         /** 首次退避，默认 200ms（指数增长，上限 5s，带 20% 抖动） */
         private Duration baseDelay = Duration.ofMillis(200);
         /** 是否允许对 POST 重试，默认 false */
         private boolean retryPost = false;
+
+        public String getMode() {
+            return mode;
+        }
+
+        public void setMode(String mode) {
+            this.mode = mode;
+        }
 
         public int getMaxRetries() {
             return maxRetries;

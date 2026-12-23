@@ -130,8 +130,11 @@ public class XuanjiAutoConfiguration {
             bot.subscriptions().setIntents(intents);
             XuanjiProperties.Retry retry = props.getRetry();
             bot.apiCall().setRetryPolicy(new com.xuanji.qqbot.http.RetryPolicy(
-                    retry.getMaxRetries(), retry.getBaseDelay(), java.time.Duration.ofSeconds(5),
-                    0.2, java.util.Set.of(), retry.isRetryPost()));
+                    retry.getMaxRetries(), retry.getBaseDelay(),
+                    "official".equalsIgnoreCase(retry.getMode())
+                            ? java.time.Duration.ofSeconds(8) : java.time.Duration.ofSeconds(5),
+                    0.2, java.util.Set.of(), retry.isRetryPost(),
+                    "official".equalsIgnoreCase(retry.getMode())));
             // 机器人昵称只有连通平台后才拿得到（GET /users/@me），失败不影响启动
             String platformName = bot.refreshBotName();
             registry.register(new BotRegistry.Entry(

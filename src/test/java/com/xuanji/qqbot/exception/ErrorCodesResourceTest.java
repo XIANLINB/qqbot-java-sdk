@@ -83,7 +83,7 @@ class ErrorCodesResourceTest {
      */
     @Test
     void tableRowCountIsPinned() {
-        assertEquals(300, ErrorCodes.size(),
+        assertEquals(302, ErrorCodes.size(),
                 "错误码表条目数变化：确认是官方表更新后，同步改本断言");
     }
 }

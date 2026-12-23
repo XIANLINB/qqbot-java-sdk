@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.xuanji.qqbot.model.keyboard.Keyboard;
 
+import java.util.List;
+
 /**
  * 发消息请求体（单聊/群聊共用）。
  * <p>
@@ -43,8 +45,21 @@ public record PostMessage(
         /** Ark 卡片；msg_type=3 */
         @JsonProperty("ark") ArkMsg ark,
         /** 图文卡片；msg_type=8 */
-        @JsonProperty("card") ImageTextCard card
+        @JsonProperty("card") ImageTextCard card,
+        /** 自动建议；仅单聊文本/Markdown，最多 3 项 */
+        @JsonProperty("suggest_prompt") List<SuggestPrompt> suggestPrompt
 ) {
+    /**
+     * 兼容 1.1.x 的 13 参数构造器（不含 {@code suggest_prompt}）。
+     */
+    public PostMessage(Integer msgType, String content, Markdown markdown, Keyboard keyboard,
+                       String msgId, String eventId, Integer msgSeq, MediaInfo media,
+                       MessageReference messageReference, Boolean isWakeup, InputNotify inputNotify,
+                       ArkMsg ark, ImageTextCard card) {
+        this(msgType, content, markdown, keyboard, msgId, eventId, msgSeq, media,
+                messageReference, isWakeup, inputNotify, ark, card, null);
+    }
+
     /**
      * 文本消息。
      *
@@ -146,7 +161,7 @@ public record PostMessage(
     public PostMessage reply(String msgId, Integer msgSeq) {
         return new PostMessage(msgType, content, markdown, keyboard,
                 msgId, null, msgSeq == null ? 1 : msgSeq, media, messageReference,
-                isWakeup, inputNotify, ark, card);
+                isWakeup, inputNotify, ark, card, suggestPrompt);
     }
 
     /**
@@ -156,7 +171,7 @@ public record PostMessage(
     public PostMessage replyByEvent(String eventId) {
         return new PostMessage(msgType, content, markdown, keyboard,
                 null, eventId, null, media, messageReference,
-                isWakeup, inputNotify, ark, card);
+                isWakeup, inputNotify, ark, card, suggestPrompt);
     }
 
     /**
@@ -166,7 +181,7 @@ public record PostMessage(
     public PostMessage withKeyboard(Keyboard keyboard) {
         return new PostMessage(msgType, content, markdown, keyboard,
                 msgId, eventId, msgSeq, media, messageReference,
-                isWakeup, inputNotify, ark, card);
+                isWakeup, inputNotify, ark, card, suggestPrompt);
     }
 
     /**
@@ -176,7 +191,7 @@ public record PostMessage(
     public PostMessage withReference(String messageId) {
         return new PostMessage(msgType, content, markdown, keyboard,
                 msgId, eventId, msgSeq, media, MessageReference.of(messageId),
-                isWakeup, inputNotify, ark, card);
+                isWakeup, inputNotify, ark, card, suggestPrompt);
     }
 
     /**
@@ -188,7 +203,35 @@ public record PostMessage(
     public PostMessage withWakeup(boolean wakeup) {
         return new PostMessage(msgType, content, markdown, keyboard,
                 msgId, eventId, msgSeq, media, messageReference,
-                wakeup, inputNotify, ark, card);
+                wakeup, inputNotify, ark, card, suggestPrompt);
+    }
+
+    /**
+     * 设置自动建议。官方当前只支持单聊文本/Markdown 消息，最多 3 项，
+     * 每项最多 20 个字符。
+     *
+     * @param prompts 自动建议；null 或空列表表示不设置
+     * @return 新消息体
+     */
+    public PostMessage withSuggestPrompt(List<SuggestPrompt> prompts) {
+        if (prompts != null && !prompts.isEmpty()
+                && !Integer.valueOf(0).equals(msgType)
+                && !Integer.valueOf(2).equals(msgType)) {
+            throw new IllegalArgumentException("suggest_prompt 仅支持单聊文本(msg_type=0)和 Markdown(msg_type=2)");
+        }
+        return new PostMessage(msgType, content, markdown, keyboard,
+                msgId, eventId, msgSeq, media, messageReference,
+                isWakeup, inputNotify, ark, card, SuggestPrompt.copyAndValidate(prompts));
+    }
+
+    /**
+     * 设置自动建议。
+     *
+     * @param texts 建议文本
+     * @return 新消息体
+     */
+    public PostMessage withSuggestions(String... texts) {
+        return withSuggestPrompt(SuggestPrompt.list(texts));
     }
 
     /**

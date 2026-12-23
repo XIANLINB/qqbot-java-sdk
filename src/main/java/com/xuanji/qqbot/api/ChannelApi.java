@@ -855,7 +855,9 @@ public final class ChannelApi {
      * @param guildId   频道 ID
      * @param channelId 子频道 ID
      * @param messageId 消息 ID
+     * @deprecated 官方当前标注频道公告创建接口已下线；保留兼容，仅到 2.0.0 再移除。
      */
+    @Deprecated
     public void createGuildAnnounce(String guildId, String channelId, String messageId) {
         api.post("/guilds/" + enc(guildId) + "/announces",
                 map("channel_id", channelId, "message_id", messageId), Void.class);
@@ -866,7 +868,9 @@ public final class ChannelApi {
      *
      * @param guildId   频道 ID
      * @param messageId 消息 ID
+     * @deprecated 官方当前标注频道公告删除接口已下线；保留兼容，仅到 2.0.0 再移除。
      */
+    @Deprecated
     public void deleteGuildAnnounce(String guildId, String messageId) {
         api.delete("/guilds/" + enc(guildId) + "/announces/" + enc(messageId), Void.class);
     }

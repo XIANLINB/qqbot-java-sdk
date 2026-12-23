@@ -22,6 +22,9 @@ import java.util.Optional;
  */
 public final class ErrorCodes {
 
+    /** 当前官方 AccessToken 无效或过期错误码 */
+    public static final int ACCESS_TOKEN_INVALID = 40011027;
+
     // ==================== 需要代码分支的常量 ====================
 
     // ---- 消息撤回 ----

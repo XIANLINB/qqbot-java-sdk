@@ -1569,6 +1569,7 @@ public class Bot implements AutoCloseable {
         private Executor eventExecutor;
         private MediaSpec media;
         private ConnectListener connectListener;
+        private com.xuanji.qqbot.http.RetryPolicy retryPolicy;
         private int asyncPoolSize = 8;
         private com.xuanji.qqbot.log.LogConfig logConfig;
         private ClusterStores clusterStores;
@@ -1633,6 +1634,18 @@ public class Bot implements AutoCloseable {
          */
         public Builder connectListener(ConnectListener connectListener) {
             this.connectListener = connectListener;
+            return this;
+        }
+
+        /**
+         * 设置 REST 重试策略。1.x 默认保持旧的宽泛策略；
+         * {@link com.xuanji.qqbot.http.RetryPolicy#official()} 可启用官方当前严格规则。
+         *
+         * @param retryPolicy 重试策略；null 保持默认
+         * @return this
+         */
+        public Builder retryPolicy(com.xuanji.qqbot.http.RetryPolicy retryPolicy) {
+            this.retryPolicy = retryPolicy;
             return this;
         }
 
@@ -1710,6 +1723,9 @@ public class Bot implements AutoCloseable {
         }
             boolean own = transport == null;
             Bot created = new Bot(opts, transport, own, null, logConfig, clusterStores);
+            if (retryPolicy != null) {
+                created.apiCall().setRetryPolicy(retryPolicy);
+            }
             created.asyncPoolSize = this.asyncPoolSize;
             return created;
         }

@@ -42,7 +42,8 @@ public final class ApiCall {
      * 官方的鉴权类错误码里，绝大多数是配置问题（100007 AppID 无效、100016 appId/secret 错、
      * 11251/11261 缺 appid）或接口权限问题（交给 PermissionException），换票只会白白打 token 端点。
      */
-    private static final java.util.Set<Integer> TOKEN_INVALID_CODES = java.util.Set.of(11243, 11244);
+    private static final java.util.Set<Integer> TOKEN_INVALID_CODES =
+            java.util.Set.of(11243, 11244, 40011027);
 
     private final Transport transport;
     private final URI baseUri;

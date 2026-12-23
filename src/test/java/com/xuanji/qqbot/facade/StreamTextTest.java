@@ -5,6 +5,7 @@ import com.xuanji.qqbot.api.MessageApi;
 import com.xuanji.qqbot.http.ApiCall;
 import com.xuanji.qqbot.http.Transport;
 import com.xuanji.qqbot.json.Json;
+import com.xuanji.qqbot.model.message.SuggestPrompt;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -79,7 +80,7 @@ class StreamTextTest {
         assertEquals("replace", f.get(0).get("input_mode").asText());
         assertEquals(1, f.get(0).get("input_state").asInt());
         assertEquals(0, f.get(0).get("index").asInt());
-        assertEquals("hello world", f.get(0).get("content_raw").asText());
+        assertEquals("hello world\n", f.get(0).get("content_raw").asText());
         assertEquals("markdown", f.get(0).get("content_type").asText());
 
         assertEquals("append", f.get(1).get("input_mode").asText(),
@@ -94,7 +95,7 @@ class StreamTextTest {
     /** 正好一个分片大小：正文已发完，结束片是空 append，不重复正文。 */
     @Test
     void exactlyChunkBoundarySendsEmptyAppendFinish() {
-        String text = "a".repeat(CHUNK);
+        String text = "a".repeat(CHUNK - 1) + "\n";
         FakeTransport t = new FakeTransport();
         c2c(t).streamText("U1", "M1", text);
 
@@ -110,7 +111,9 @@ class StreamTextTest {
     /** 多片：首片 replace + 中间片 append + 结束片 append（只带最后一段增量）。 */
     @Test
     void multiChunkSendsIncrementsThenAppendFinish() {
-        String text = "a".repeat(CHUNK) + "b".repeat(CHUNK) + "c".repeat(400);
+        String text = "a".repeat(CHUNK - 1) + "\n"
+                + "b".repeat(CHUNK - 1) + "\n"
+                + "c".repeat(400) + "\n";
         FakeTransport t = new FakeTransport();
         c2c(t).streamText("U1", "M1", text);
 
@@ -118,17 +121,17 @@ class StreamTextTest {
         assertEquals(3, f.size());
         assertEquals("replace", f.get(0).get("input_mode").asText());
         assertEquals(1, f.get(0).get("input_state").asInt());
-        assertEquals("a".repeat(CHUNK), f.get(0).get("content_raw").asText());
+        assertEquals("a".repeat(CHUNK - 1) + "\n", f.get(0).get("content_raw").asText());
 
         assertEquals("append", f.get(1).get("input_mode").asText());
         assertEquals(1, f.get(1).get("input_state").asInt());
         assertEquals(1, f.get(1).get("index").asInt());
-        assertEquals("b".repeat(CHUNK), f.get(1).get("content_raw").asText());
+        assertEquals("b".repeat(CHUNK - 1) + "\n", f.get(1).get("content_raw").asText());
 
         assertEquals("append", f.get(2).get("input_mode").asText());
         assertEquals(10, f.get(2).get("input_state").asInt());
         assertEquals(2, f.get(2).get("index").asInt());
-        assertEquals("c".repeat(400), f.get(2).get("content_raw").asText());
+        assertEquals("c".repeat(400) + "\n", f.get(2).get("content_raw").asText());
 
         StringBuilder reassembled = new StringBuilder();
         for (JsonNode node : f) {
@@ -156,7 +159,7 @@ class StreamTextTest {
 
     @Test
     void messagingStreamTextMatchesC2c() {
-        String text = "x".repeat(CHUNK + 1);
+        String text = "x".repeat(CHUNK - 1) + "\n" + "y";
         FakeTransport t = new FakeTransport();
         messaging(t).streamText("U1", "M1", text);
 
@@ -165,7 +168,7 @@ class StreamTextTest {
         assertEquals("replace", f.get(0).get("input_mode").asText());
         assertEquals("append", f.get(1).get("input_mode").asText());
         assertEquals(10, f.get(1).get("input_state").asInt());
-        assertEquals("x", f.get(1).get("content_raw").asText());
+        assertEquals("y\n", f.get(1).get("content_raw").asText());
 
         FakeTransport empty = new FakeTransport();
         messaging(empty).streamText("U1", "M1", null);
@@ -181,5 +184,24 @@ class StreamTextTest {
         t.dropStreamId = true;
         assertThrows(RuntimeException.class, () -> c2c(t).streamText("U1", "M1", "y".repeat(CHUNK + 10)));
         assertEquals(1, t.requests.size(), "拿到 id 之前不应继续发续片");
+    }
+
+    @Test
+    void suggestionsEndAtState20InsteadOfState10() {
+        FakeTransport t = new FakeTransport();
+        c2c(t).streamText("U1", "M1", "hello", SuggestPrompt.list("继续", "总结"));
+
+        List<JsonNode> f = t.frames();
+        assertEquals(2, f.size());
+        assertEquals(1, f.get(0).get("input_state").asInt());
+        assertEquals("append", f.get(1).get("input_mode").asText());
+        assertEquals(20, f.get(1).get("input_state").asInt());
+        assertEquals("", f.get(1).get("content_raw").asText());
+        assertEquals(2, f.get(1).get("suggest_prompt").size());
+        assertEquals("继续", f.get(1).get("suggest_prompt").get(0).get("text").asText());
+        for (JsonNode node : f) {
+            assertTrue(node.get("content_raw").asText().endsWith("\n")
+                    || node.get("input_state").asInt() == 20);
+        }
     }
 }

@@ -35,9 +35,19 @@ public final class EventType {
     public static final String GROUP_MEMBER_ADD = "GROUP_MEMBER_ADD";
     /** 群成员移除 */
     public static final String GROUP_MEMBER_REMOVE = "GROUP_MEMBER_REMOVE";
-    /** 群管理员打开推送 */
+    /**
+     * 群管理员打开推送。
+     *
+     * @deprecated 官方 2026-12-18 已下线，合并到 {@link #GROUP_BOT_RECV_SCOPE_CHANGE}；仅保留解码兼容。
+     */
+    @Deprecated
     public static final String GROUP_MSG_RECEIVE = "GROUP_MSG_RECEIVE";
-    /** 群管理员关闭推送 */
+    /**
+     * 群管理员关闭推送。
+     *
+     * @deprecated 官方 2026-12-18 已下线，合并到 {@link #GROUP_BOT_RECV_SCOPE_CHANGE}；仅保留解码兼容。
+     */
+    @Deprecated
     public static final String GROUP_MSG_REJECT = "GROUP_MSG_REJECT";
     /** 订阅消息授权状态变更 */
     public static final String SUBSCRIBE_MESSAGE_STATUS = "SUBSCRIBE_MESSAGE_STATUS";

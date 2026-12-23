@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.List;
+
 /**
  * 流式单聊消息请求体。
  * <p>
@@ -43,12 +45,28 @@ public record StreamMessage(
         /** 消息序号，用于去重 */
         @JsonProperty("msg_seq") Integer msgSeq,
         /** 是否召回消息；true 时不校验 msg_id/event_id 有效期 */
-        @JsonProperty("is_wakeup") Boolean isWakeup
+        @JsonProperty("is_wakeup") Boolean isWakeup,
+        /** 自动建议；仅 input_state=20 的结束消息可携带 */
+        @JsonProperty("suggest_prompt") List<SuggestPrompt> suggestPrompt
 ) {
+    /**
+     * 兼容 1.1.x 的 10 参数构造器（不含 {@code suggest_prompt}）。
+     */
+    public StreamMessage(String inputMode, Integer inputState, Integer index, String contentType,
+                         String contentRaw, String eventId, String msgId, String streamMsgId,
+                         Integer msgSeq, Boolean isWakeup) {
+        this(inputMode, inputState, index, contentType, contentRaw, eventId, msgId,
+                streamMsgId, msgSeq, isWakeup, null);
+    }
+
     /** input_state=1 生成中 */
     public static final int STATE_GENERATING = 1;
     /** input_state=10 生成结束（独立于 input_mode，append/replace 都可用） */
     public static final int STATE_FINISHED = 10;
+    /** input_state=11 自动建议生成中 */
+    public static final int STATE_SUGGESTIONS_GENERATING = 11;
+    /** input_state=20 消息发送完成；只有此状态可携带自动建议 */
+    public static final int STATE_COMPLETED = 20;
 
     /** input_mode=append：content_raw 为增量 */
     public static final String MODE_APPEND = "append";
@@ -186,6 +204,60 @@ public record StreamMessage(
      */
     public StreamMessage withEventId(String eventId) {
         return new StreamMessage(inputMode, inputState, index, contentType, contentRaw,
-                eventId, null, streamMsgId, msgSeq, isWakeup);
+                eventId, null, streamMsgId, msgSeq, isWakeup, suggestPrompt);
+    }
+
+    /**
+     * 结束消息并携带自动建议（{@code input_state=20}）。
+     * <p>
+     * 官方当前要求：需要发送自动建议时，正文发送完成后不能发送 {@code input_state=10}，
+     * 而是发送带 {@code suggest_prompt} 的状态 20 消息。
+     *
+     * @param streamMsgId  流式消息 id
+     * @param index        分片序号
+     * @param contentRaw   本片正文；通常为空串
+     * @param contentType  text 或 markdown
+     * @param msgId        被动回复原消息 id
+     * @param msgSeq       消息序号
+     * @param suggestions  自动建议，最多 3 项
+     * @return 流式消息
+     */
+    public static StreamMessage finishWithSuggestions(String streamMsgId, int index, String contentRaw,
+                                                      String contentType, String msgId, Integer msgSeq,
+                                                      List<SuggestPrompt> suggestions) {
+        return new StreamMessage(MODE_APPEND, STATE_COMPLETED, index, contentType, contentRaw,
+                null, msgId, streamMsgId, msgSeq == null ? 1 : msgSeq, null,
+                SuggestPrompt.copyAndValidate(suggestions));
+    }
+
+    /**
+     * 发送“自动建议生成中”状态（{@code input_state=11}）。
+     *
+     * @param streamMsgId 流式消息 id
+     * @param index       分片序号
+     * @param contentType text 或 markdown
+     * @param msgId       被动回复原消息 id
+     * @param msgSeq      消息序号
+     * @return 流式消息
+     */
+    public static StreamMessage suggestionsGenerating(String streamMsgId, int index, String contentType,
+                                                      String msgId, Integer msgSeq) {
+        return new StreamMessage(MODE_APPEND, STATE_SUGGESTIONS_GENERATING, index, contentType,
+                "", null, msgId, streamMsgId, msgSeq == null ? 1 : msgSeq, null, null);
+    }
+
+    /**
+     * 在 {@code input_state=20} 消息上设置自动建议。
+     *
+     * @param suggestions 自动建议
+     * @return 新消息
+     */
+    public StreamMessage withSuggestions(List<SuggestPrompt> suggestions) {
+        if (!Integer.valueOf(STATE_COMPLETED).equals(inputState)) {
+            throw new IllegalArgumentException("suggest_prompt 仅允许在 input_state=20 的消息中携带");
+        }
+        return new StreamMessage(inputMode, inputState, index, contentType, contentRaw,
+                eventId, msgId, streamMsgId, msgSeq, isWakeup,
+                SuggestPrompt.copyAndValidate(suggestions));
     }
 }

@@ -2,6 +2,50 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.1.5 — 2026-12-23
+
+本版对齐官方 API v2 至 **2026-12-18**，并补充 1.1.4 发布后的增量能力。1.x 公共方法、构造器、
+默认事件投递语义和默认重试策略保持兼容；官方下线能力只标记废弃，不直接删除。
+
+### 新增
+
+- **单聊自动建议**：新增 `SuggestPrompt`、`PostMessage.withSuggestPrompt/withSuggestions`、
+  `OutgoingMessage` 自动建议重载、`StreamMessage.finishWithSuggestions` 和门面
+  `streamText(..., suggestions)`；支持官方 2026-12-18 的单聊文本、Markdown、
+  流式消息 `suggest_prompt`，最多 3 项、每项最多 20 个字符。
+- **流式状态 11/20**：新增 `STATE_SUGGESTIONS_GENERATING=11`、`STATE_COMPLETED=20`
+  和对应构造器；带自动建议的结束消息使用状态 20，不发送状态 10。
+- **未知事件**：新增 `UnknownEvent` 与 `Events.onUnknown(...)`；未建模的事件不再静默丢弃，
+  会保留官方原始 `d` 载荷。
+- **官方严格重试模式**：新增 `RetryPolicy.official()`、`Bot.Builder.retryPolicy(...)` 和
+  Spring 配置 `xuanji.retry.mode`（`legacy` 默认 / `official` 可选）。
+- **新错误码**：补充 `40011027` AccessToken 无效或过期、`50015001` 系统繁忙的中文提示；
+  `40011027` 已进入 token 失效判定。
+
+### 修复
+
+- **流式 Markdown 分片**：按换行边界切分并保证分片以 `\n` 结束，避免触发官方
+  `40034017`；没有可用换行时按最大长度硬切并补协议换行；`Messaging` 与 `C2cActions`
+  使用同一分片器。
+- **Token 失效**：官方当前 `40011027` 与旧的 `11243`/`11244` 都可触发 token 缓存失效；
+  `official` 重试模式会在刷新 token 后重试。
+- **官方下线能力**：`GROUP_MSG_RECEIVE`、`GROUP_MSG_REJECT` 标记为已下线并保留旧解码兼容；
+  `EventCatalog.isOffline(...)` 可查询；频道公告创建/删除旧方法标记 `@Deprecated`。
+- **流式兼容**：`PostMessage`、`StreamMessage` 和 `RetryPolicy` 保留 1.1.x 旧构造器；
+  新增字段不会移除旧方法签名。
+
+### 文档
+
+- 重写根目录 `README.md` 为正式发布文档：按单聊、群聊、频道三个门面分别展示事件与能力清单，
+  以勾选列表覆盖消息、群管理、频道管理、流式、自动建议、富媒体、重试和兼容策略。
+- README 移除测试、示例和演示内容；事件以官方 2026-12-18 口径为准。
+- `SDK-GUIDE.md` 更新适用版本、日期和 Base64/自动建议说明。
+
+### 验证
+
+- 全量测试 **354** 项，0 失败。
+- 新增自动建议、流式状态、分片边界、官方重试矩阵、`40011027` 刷新重试和未知事件回归。
+
 ## 1.1.4 — 2026-12-14
 
 本版对齐 QQ 官方 API v2 至 **2026-12-11**，并修正 1.1.x 暴露的频道域、流式消息和上传契约错误。

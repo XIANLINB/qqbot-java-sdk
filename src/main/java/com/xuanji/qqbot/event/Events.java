@@ -304,6 +304,16 @@ public final class Events {
     }
 
     /**
+     * 订阅未知或暂未建模的事件；事件以 {@link UnknownEvent} 提供原始 JSON。
+     *
+     * @param handler 回调
+     * @return this
+     */
+    public Events onUnknown(Consumer<UnknownEvent> handler) {
+        return on(UnknownEvent.class, handler);
+    }
+
+    /**
      * 分发已解析事件。
      *
      * @param event 事件对象
@@ -577,6 +587,11 @@ public final class Events {
             return;
         }
         Event event = parse(type, d, envelopeId);
+        if (event == null && name == null && !isSession && type != null && d != null && !d.isNull()) {
+            // 官方新增事件尚未来得及建模时，不能静默丢弃；保留原始载荷交给 onUnknown。
+            event = new UnknownEvent(type, envelopeId, d);
+            name = "未知事件";
+        }
 
         StringBuilder kv = new StringBuilder();
         if (event != null) {

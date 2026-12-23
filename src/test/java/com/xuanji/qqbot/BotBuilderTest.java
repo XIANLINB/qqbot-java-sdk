@@ -56,4 +56,12 @@ class BotBuilderTest {
             assertSame(stores, bot.clusterStores());
         }
     }
+
+    @Test
+    void builderRetryPolicyIsAppliedToApiCall() {
+        com.xuanji.qqbot.http.RetryPolicy policy = com.xuanji.qqbot.http.RetryPolicy.official();
+        try (Bot bot = Bot.builder().appId("1").appSecret("s").retryPolicy(policy).build()) {
+            assertSame(policy, bot.apiCall().retryPolicy());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # qqbot-java-sdk 完全指南
 
-> 适用版本：**1.1.4**（JDK 17+；2026-12-14 对齐官方 API v2 至 2026-12-11）
+> 适用版本：**1.1.5**（JDK 17+；2026-12-23 对齐官方 API v2 至 2026-12-18）
 >
 > 目标：从整体结构、核心类、方法、收发流程，到实际接入方式，完整说明这个 SDK。
 
@@ -36,7 +36,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.4</version>
+    <version>1.1.5</version>
 </dependency>
 ```
 
@@ -143,8 +143,8 @@ shard            [0,1]
 | 类 | 作用 |
 |---|---|
 | `Event` | 事件根接口：`eventId/type/messageId/groupOpenid/userOpenid/memberOpenid/channelId/guildId/authorId` |
-| `EventType` | 55 个事件名常量 |
-| `EventCatalog` | 55 个描述符（53 可订阅 + READY/RESUMED） |
+| `EventType` | 55 个事件名常量（含 2 个已下线兼容事件） |
+| `EventCatalog` | 55 个描述符（53 可订阅 + READY/RESUMED；当前有效订阅 51） |
 | `Events` | 事件总线：`on/onC2cMessageCreate/onGroupAt.../onAny/dispatch/dispatchEnvelope/interceptors/awaitIdle` |
 | `Subscriptions` | 本地事件开关：`list/get/enable/disable/enableAll/disableAll/shouldProcess` |
 | `Intents` | 协议级位标记：`recommended/groupC2cAndInteraction/allSupported/defaultOpen/needsApplication` |
@@ -433,7 +433,8 @@ Spring 会：
 
 ### 7.4 事件目录
 
-55 个常量 / 53 个可订阅。分组：
+55 个常量 / 53 个可订阅（含 `GROUP_MSG_RECEIVE/REJECT` 两个官方已下线、仅保留解码兼容的事件；
+当前有效订阅 51）。分组：
 
 - 单聊：C2C_MESSAGE_CREATE、FRIEND_ADD/DEL、C2C_MSG_RECEIVE/REJECT
 - 群聊：GROUP_AT_MESSAGE_CREATE、GROUP_MESSAGE_CREATE、GROUP_ADD/DEL_ROBOT、GROUP_MEMBER_ADD/REMOVE、GROUP_MSG_RECEIVE/REJECT、SUBSCRIBE_MESSAGE_STATUS、GROUP_JOIN_REQUEST、GROUP_BOT_PROACTIVE_MSG_CHANGE、GROUP_BOT_RECV_SCOPE_CHANGE、GROUP_MEMBER_ROLE_CHANGE、GROUP_BOT_PERMISSION_CHANGE
@@ -513,7 +514,13 @@ bot.messaging().replyC2cToGroupSender(userOpenid, groupMsgId, "用群消息私�
 bot.messaging().wakeupC2c(userOpenid, "回来看看");
 bot.messaging().typingC2c(userOpenid, 5);
 bot.messaging().streamText(userOpenid, msgId, "长 Markdown");
+bot.messaging().streamText(userOpenid, msgId, "长 Markdown", SuggestPrompt.list("继续", "总结"));
 ```
+
+> 单聊文本、Markdown 和流式消息支持 `suggest_prompt`（最多 3 项、每项最多 20 个字符）。
+> 带自动建议的流式正文结束片使用 `input_state=20` 并携带 `suggest_prompt`，不发送状态 10。
+> 静态模型可使用 `PostMessage.text("...").withSuggestions("继续", "总结")` 或
+> `StreamMessage.finishWithSuggestions(...)`。
 
 ### 8.5 撤回
 

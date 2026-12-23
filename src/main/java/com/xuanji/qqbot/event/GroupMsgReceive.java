@@ -11,6 +11,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * group_id / author 仅老版本载荷才有，保留但不再作为主字段。
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
+@Deprecated
 public record GroupMsgReceive(
         @JsonProperty("id") String id,
         /** 旧字段：部分老载荷带 group_id */

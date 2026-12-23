@@ -30,8 +30,16 @@ public record RetryPolicy(
         Duration maxDelay,
         double jitterRatio,
         Set<Integer> extraRetryable,
-        boolean retryPost
+        boolean retryPost,
+        boolean officialOnly
 ) {
+    /**
+     * 兼容 1.1.x 的 6 参数构造器，使用旧的宽泛重试语义。
+     */
+    public RetryPolicy(int maxRetries, Duration baseDelay, Duration maxDelay,
+                       double jitterRatio, Set<Integer> extraRetryable, boolean retryPost) {
+        this(maxRetries, baseDelay, maxDelay, jitterRatio, extraRetryable, retryPost, false);
+    }
     /** 关闭重试 */
     public static RetryPolicy disabled() {
         return new RetryPolicy(0, Duration.ofMillis(100), Duration.ofSeconds(1), 0, Set.of(), false);
@@ -52,7 +60,19 @@ public record RetryPolicy(
      * @return 策略
      */
     public RetryPolicy allowRetryPost() {
-        return new RetryPolicy(maxRetries, baseDelay, maxDelay, jitterRatio, extraRetryable, true);
+        return new RetryPolicy(maxRetries, baseDelay, maxDelay, jitterRatio, extraRetryable, true, officialOnly);
+    }
+
+    /**
+     * 官方当前重试规则：仅 {@code 50000000~59999999} 服务端内部错误和
+     * {@code 40011027} AccessToken 无效/过期可重试；其余业务错误、限流、HTTP 5xx
+     * 和网络异常不自动重试。1.x 默认仍保持旧策略，本模式需显式启用。
+     *
+     * @return 官方严格重试策略
+     */
+    public static RetryPolicy official() {
+        return new RetryPolicy(2, Duration.ofSeconds(1), Duration.ofSeconds(8), 0.2,
+                Set.of(), false, true);
     }
 
     public RetryPolicy {
@@ -90,6 +110,13 @@ public record RetryPolicy(
             return false;
         }
         if ("POST".equalsIgnoreCase(method) && !retryPost) {
+            return false;
+        }
+        if (officialOnly) {
+            if (ex instanceof ApiException api) {
+                int code = api.errCode();
+                return code == 40011027 || (code >= 50000000 && code <= 59999999);
+            }
             return false;
         }
         if (ex instanceof TransportException) {

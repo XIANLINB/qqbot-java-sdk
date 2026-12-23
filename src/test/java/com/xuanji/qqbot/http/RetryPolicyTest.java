@@ -1,6 +1,9 @@
 package com.xuanji.qqbot.http;
 
 import com.xuanji.qqbot.exception.TransportException;
+import com.xuanji.qqbot.exception.ApiException;
+import com.xuanji.qqbot.exception.AuthException;
+import com.xuanji.qqbot.exception.RateLimitException;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -83,5 +86,58 @@ class RetryPolicyTest {
             // 预期失败
         }
         assertEquals(1, calls.get(), "POST 默认不应重试");
+    }
+
+    @Test
+    void officialOnlyAllowsDocumentedErrorCodes() {
+        RetryPolicy p = RetryPolicy.official();
+        assertTrue(p.retryable("GET", new ApiException(50015001, "server busy", "t", 500)));
+        assertTrue(p.retryable("GET", new AuthException(40011027, "token expired", "t", 401)));
+        assertFalse(p.retryable("GET", new ApiException(40011003, "too fast", "t", 429)));
+        assertFalse(p.retryable("GET", new RateLimitException(40023001, "limit", "t", 429)));
+        assertFalse(p.retryable("GET", new ApiException(0, "http 500", "t", 500)));
+        assertFalse(p.retryable("GET", new TransportException("network")));
+    }
+
+    @Test
+    void officialOnlyDoesNotRetryPostUnlessExplicitlyAllowed() {
+        RetryPolicy p = RetryPolicy.official();
+        assertFalse(p.retryable("POST", new ApiException(50015001, "server busy", "t", 500)));
+        assertTrue(p.allowRetryPost().retryable("POST",
+                new ApiException(50015001, "server busy", "t", 500)));
+    }
+
+    @Test
+    void officialTokenFailureRefreshesThenRetries() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicInteger invalidations = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<String> token =
+                new java.util.concurrent.atomic.AtomicReference<>("OLD");
+        java.util.function.Supplier<String> tokens = token::get;
+        Transport transport = request -> {
+            int n = calls.incrementAndGet();
+            String auth = request.headers().get("Authorization");
+            if (n == 1) {
+                return new Transport.RawResponse(401, Map.of(),
+                        "{\"err_code\":40011027,\"message\":\"token expired\"}"
+                                .getBytes(StandardCharsets.UTF_8));
+            }
+            assertTrue(auth.endsWith("NEW"));
+            return new Transport.RawResponse(200, Map.of(),
+                    "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+        };
+        ApiCall call = new ApiCall(transport, URI.create("https://api.bot.qq.com"), tokens,
+                null, null, () -> {
+                    invalidations.incrementAndGet();
+                    token.set("NEW");
+                });
+        call.setRetryPolicy(new RetryPolicy(1, Duration.ofMillis(1), Duration.ofMillis(2),
+                0, java.util.Set.of(), false, true));
+
+        String body = call.get("/x", String.class);
+
+        assertTrue(body.contains("ok"));
+        assertEquals(2, calls.get());
+        assertEquals(1, invalidations.get());
     }
 }

@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 事件目录：事件名 → 中文名 / 所属 intent / 是否可订阅。
@@ -47,8 +48,8 @@ public final class EventCatalog {
             new Descriptor(EventType.GROUP_MESSAGE_CREATE, "群聊全量消息", Intents.GROUP_AND_C2C_EVENT),
             new Descriptor(EventType.GROUP_ADD_ROBOT, "机器人进群", Intents.GROUP_AND_C2C_EVENT),
             new Descriptor(EventType.GROUP_DEL_ROBOT, "机器人退群", Intents.GROUP_AND_C2C_EVENT),
-            new Descriptor(EventType.GROUP_MSG_RECEIVE, "群推送开启", Intents.GROUP_AND_C2C_EVENT),
-            new Descriptor(EventType.GROUP_MSG_REJECT, "群推送关闭", Intents.GROUP_AND_C2C_EVENT),
+            new Descriptor(EventType.GROUP_MSG_RECEIVE, "群推送开启（已下线，兼容保留）", Intents.GROUP_AND_C2C_EVENT),
+            new Descriptor(EventType.GROUP_MSG_REJECT, "群推送关闭（已下线，兼容保留）", Intents.GROUP_AND_C2C_EVENT),
             // 官方向导：用户申请加群属 GROUP_MEMBER_EVENT (1<<24)，机器人须为群管理员才收得到
             new Descriptor(EventType.GROUP_JOIN_REQUEST, "入群申请", Intents.GROUP_MEMBER_EVENT),
             new Descriptor(EventType.SUBSCRIBE_MESSAGE_STATUS, "订阅授权变更", Intents.GROUP_AND_C2C_EVENT),
@@ -109,6 +110,10 @@ public final class EventCatalog {
 
     private static final Map<String, Descriptor> BY_TYPE = index();
 
+    /** 官方已下线、SDK 仅保留解码兼容的事件。 */
+    private static final Set<String> OFFLINE = Set.of(
+            EventType.GROUP_MSG_RECEIVE, EventType.GROUP_MSG_REJECT);
+
     private EventCatalog() {
     }
 
@@ -164,5 +169,13 @@ public final class EventCatalog {
     public static long intentOf(String type) {
         Descriptor d = type == null ? null : BY_TYPE.get(type);
         return d == null ? -1 : d.intent();
+    }
+
+    /**
+     * @param type 事件名
+     * @return 是否已被官方下线（SDK 可能仍保留解码兼容）
+     */
+    public static boolean isOffline(String type) {
+        return type != null && OFFLINE.contains(type);
     }
 }

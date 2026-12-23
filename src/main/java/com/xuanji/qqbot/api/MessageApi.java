@@ -190,6 +190,9 @@ public final class MessageApi {
     public MessageIdResult postGroup(String groupOpenid, PostMessage message) {
         requireId(groupOpenid, "groupOpenid");
         Objects.requireNonNull(message, "message");
+        if (message.suggestPrompt() != null && !message.suggestPrompt().isEmpty()) {
+            throw new IllegalArgumentException("suggest_prompt 仅支持单聊文本/Markdown，群聊消息不能携带");
+        }
         return api.post("/v2/groups/" + encode(groupOpenid) + "/messages", message, MessageIdResult.class);
     }
 

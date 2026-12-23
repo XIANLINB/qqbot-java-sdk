@@ -144,6 +144,7 @@ class ApiCallTest {
     void tokenInvalidClassifier() {
         assertTrue(ApiCall.isTokenInvalid(new AuthException(0, "HTTP 401", null, 401)));
         assertTrue(ApiCall.isTokenInvalid(new AuthException(11243, "token 校验未通过", null, 400)));
+        assertTrue(ApiCall.isTokenInvalid(new AuthException(40011027, "AccessToken 无效或过期", null, 401)));
         assertFalse(ApiCall.isTokenInvalid(new AuthException(100016, "invalid appid or secret", null, 200)));
         assertFalse(ApiCall.isTokenInvalid(new AuthException(100007, "appid invalid", null, 200)));
         assertFalse(ApiCall.isTokenInvalid(new AuthException("getAppAccessToken HTTP 401: {}", null)));

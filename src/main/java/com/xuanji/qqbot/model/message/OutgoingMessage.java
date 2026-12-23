@@ -2,6 +2,7 @@ package com.xuanji.qqbot.model.message;
 
 import com.xuanji.qqbot.model.channel.Embed;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -44,6 +45,17 @@ public record OutgoingMessage(
     }
 
     /**
+     * 文本消息并携带自动建议（官方仅支持单聊）。
+     *
+     * @param text          文本
+     * @param suggestPrompt 自动建议，最多 3 项
+     * @return 消息
+     */
+    public static OutgoingMessage text(String text, List<SuggestPrompt> suggestPrompt) {
+        return of(PostMessage.text(text).withSuggestPrompt(suggestPrompt));
+    }
+
+    /**
      * Markdown 消息（四个场景通用；频道域按 Markdown 文本下发）。
      *
      * @param markdown Markdown 全文
@@ -51,6 +63,17 @@ public record OutgoingMessage(
      */
     public static OutgoingMessage markdown(String markdown) {
         return of(PostMessage.markdown(markdown));
+    }
+
+    /**
+     * Markdown 消息并携带自动建议（官方仅支持单聊）。
+     *
+     * @param markdown      Markdown 全文
+     * @param suggestPrompt 自动建议，最多 3 项
+     * @return 消息
+     */
+    public static OutgoingMessage markdown(String markdown, List<SuggestPrompt> suggestPrompt) {
+        return of(PostMessage.markdown(markdown).withSuggestPrompt(suggestPrompt));
     }
 
     /**
@@ -145,6 +168,19 @@ public record OutgoingMessage(
      */
     public PostMessage post() {
         return post;
+    }
+
+    /**
+     * 为群聊/单聊消息设置自动建议；频道消息没有该字段。
+     *
+     * @param suggestPrompt 自动建议
+     * @return 新消息
+     */
+    public OutgoingMessage withSuggestPrompt(List<SuggestPrompt> suggestPrompt) {
+        if (post == null) {
+            throw new IllegalArgumentException("当前消息不是群聊/单聊消息，不能设置 suggest_prompt");
+        }
+        return of(post.withSuggestPrompt(suggestPrompt));
     }
 
     /**
