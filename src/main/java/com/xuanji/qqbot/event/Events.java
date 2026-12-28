@@ -660,6 +660,8 @@ public final class Events {
             type = a.isImage() ? "图片" : a.isVoice() ? "语音" : a.isVideo() ? "视频" : "文件";
         } else if (messageType != null && messageType == 3) {
             type = "卡片";
+        } else if (messageType != null && messageType == com.xuanji.qqbot.model.message.Nudge.MESSAGE_TYPE) {
+            type = "戳一戳";
         }
         if (content == null || content.isBlank()) {
             return "[" + type + "]";

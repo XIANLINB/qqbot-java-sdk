@@ -6,6 +6,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.xuanji.qqbot.model.message.ArkData;
 import com.xuanji.qqbot.model.message.MessageAttachment;
 import com.xuanji.qqbot.model.message.MessageScene;
+import com.xuanji.qqbot.model.message.Nudge;
+import com.xuanji.qqbot.model.message.NudgeUser;
 import com.xuanji.qqbot.model.message.User;
 
 import java.util.List;
@@ -33,8 +35,21 @@ public record GroupAtMessageCreate(
         @JsonProperty("mentions") List<User> mentions,
         @JsonProperty("ark_data") ArkData arkData,
         @JsonProperty("msg_elements") List<MsgElement> msgElements,
+        /** 戳一戳信息；仅 message_type=104 时有值 */
+        @JsonProperty("nudge") Nudge nudge,
         @JsonIgnore String eventEnvelopeId
 ) implements Event {
+    /**
+     * 兼容 1.1.x 的 14 参数构造器（不含 {@code nudge}）。
+     */
+    public GroupAtMessageCreate(String id, User author, String content, String groupId, String groupOpenid,
+                                String unionGroupOpenid, String timestamp, Integer messageType,
+                                MessageScene messageScene, List<MessageAttachment> attachments,
+                                List<User> mentions, ArkData arkData, List<MsgElement> msgElements,
+                                String eventEnvelopeId) {
+        this(id, author, content, groupId, groupOpenid, unionGroupOpenid, timestamp, messageType,
+                messageScene, attachments, mentions, arkData, msgElements, null, eventEnvelopeId);
+    }
     @Override
     public String eventId() {
         return eventEnvelopeId != null ? eventEnvelopeId : id;
@@ -78,5 +93,33 @@ public record GroupAtMessageCreate(
      */
     public List<com.xuanji.qqbot.model.message.FaceTags.Face> faces() {
         return com.xuanji.qqbot.model.message.FaceTags.parseAll(content);
+    }
+
+    /**
+     * @return 是否戳一戳消息
+     */
+    public boolean isNudge() {
+        return Integer.valueOf(Nudge.MESSAGE_TYPE).equals(messageType) || nudge != null;
+    }
+
+    /**
+     * @return 戳一戳发起者；非戳一戳返回 null
+     */
+    public NudgeUser nudgeFrom() {
+        return nudge == null ? null : nudge.from();
+    }
+
+    /**
+     * @return 戳一戳接收者；非戳一戳返回 null
+     */
+    public NudgeUser nudgeTo() {
+        return nudge == null ? null : nudge.to();
+    }
+
+    /**
+     * @return 戳一戳动作文案；非戳一戳返回 null
+     */
+    public String nudgeAction() {
+        return nudge == null ? null : nudge.action();
     }
 }

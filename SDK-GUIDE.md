@@ -1,6 +1,6 @@
 # qqbot-java-sdk 完全指南
 
-> 适用版本：**1.1.6**（JDK 17+；2026-12-29 对齐官方 API v2 至 2026-12-25）
+> 适用版本：**1.1.7**（JDK 17+；2026-12-29 对齐官方 API v2 至 2026-12-25）
 >
 > 目标：从整体结构、核心类、方法、收发流程，到实际接入方式，完整说明这个 SDK。
 
@@ -36,7 +36,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.6</version>
+    <version>1.1.7</version>
 </dependency>
 ```
 
@@ -184,6 +184,7 @@ shard            [0,1]
 | `ArkMsg` / `ImageTextCard` | Ark/图文卡片 |
 | `MessageAttachment` | 接收侧附件：图片/语音/视频/文件、尺寸、`voice_wav_url`、`asr_refer_text` |
 | `FaceTags` / `User` / `MessageScene` | 表情、用户、场景 |
+| `Nudge` / `NudgeUser` | 戳一戳：`from`、`to`、`action` 与用户字段（`message_type=104`） |
 
 ### 4.7 媒体/群/频道模型
 
@@ -415,6 +416,23 @@ Spring 会：
 - 方法参数支持：事件、`Bot`、`String`（正文）
 - 返回 `String` / `PostMessage` 时自动 `bot.reply(event, ...)`
 - 其它返回类型需要自己调用 Bot
+
+**戳一戳消息（`message_type=104`）**
+
+单聊、群 @、群全量三个消息事件都在 `nudge` 中提供戳一戳信息。可用事件上的 `isNudge()` 判断，再读取 `nudge()` 或便捷方法：
+
+```java
+bot.events().onC2cMessageCreate(msg -> {
+    if (!msg.isNudge()) {
+        return;
+    }
+    String fromOpenid = msg.nudgeFrom().userOpenid();
+    String fromName = msg.nudgeFrom().displayName();
+    String action = msg.nudgeAction(); // 默认“戳一戳”
+});
+```
+
+群聊中 `NudgeUser.memberOpenid()` / `memberNickname()` 有值；`isSelf()` 对应官方 `is_you`（仅群聊字段），表示接收者是否为当前机器人，单聊缺失时返回 `false`。`openid()` 会按群聊/单聊自动选择可用的 OpenID。官方未提供机器人主动戳一戳的 REST 接口，SDK 仅支持接收识别。
 
 ### 7.3 注解表
 
@@ -790,6 +808,7 @@ bot.proactiveMsgGroup("G1", "hi");
 13. `subscribe-all: true` 是推荐集合，不是“全部”；私域 intent 需要申请。
 14. 4014 是 intent 无权限，不是 token 错。
 15. 4914/4915 是下架/封禁，SDK 会停连并告警。
+16. 戳一戳是 `message_type=104` 的入站消息，读取 `nudge`；官方没有主动回戳的 REST 接口。
 
 ---
 

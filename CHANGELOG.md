@@ -2,6 +2,46 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.1.7 — 2026-12-29
+
+本版对齐官方 API v2 至 **2026-12-25**，补齐戳一戳事件字段。官方变更记录本轮仅写
+“优化错误码描述”，但单聊、群 @、群全量三个消息事件页面在 2026-12-25 新增了
+`message_type=104`（戳一戳）、`content` 戳一戳文案与 `nudge` 对象。
+
+### 新增
+
+- **戳一戳模型**：新增 `Nudge`（`from`、`to`、`action`）与 `NudgeUser`
+  （`id`、`username`、`user_openid`、`member_openid`、`member_nickname`、
+  `union_openid`、`bot`、`is_you`）；`Nudge.MESSAGE_TYPE=104`。
+- **三个消息事件**：`C2cMessageCreate`、`GroupMessageCreate`、`GroupAtMessageCreate`
+  新增 `nudge` 字段，并补充 `isNudge()`、`nudgeFrom()`、`nudgeTo()`、`nudgeAction()`。
+  内部 `MessagePayload` 同步透传 `nudge`。
+- **用户辅助**：`NudgeUser` 提供 `isBot()`、`isSelf()`、`displayName()`、`openid()`；
+  `displayName()` 群昵称优先，`openid()` 群聊优先 `member_openid`、单聊使用 `user_openid`。
+- **事件日志**：`message_type=104` 的消息预览标记为 `[戳一戳]`。
+
+### 兼容
+
+- 保留 `C2cMessageCreate` 10 参数旧构造器和群消息 14 参数旧构造器，旧代码无需修改。
+- `isNudge()` 在 `message_type==104` 或 `nudge` 存在时为 `true`；非戳一戳消息各便捷方法返回 `null`。
+- 官方目前只在事件接收侧提供戳一戳字段，没有机器人主动发送戳一戳的 REST 接口；
+  SDK 仅提供接收识别，不新增回戳 API。
+
+### 页面级复核
+
+- 2026-12-25 同步更新的错误码、API 调用指南与群管理 API 页面：错误码描述、重试规则和重点错误
+  场景说明已在 1.1.6 对齐；发送群聊消息、群成员、群黑名单、群信息、机器人群内状态、群公告
+  的响应字段与 SDK 现有模型一致，无需新增字段。
+- 官方 API v2 页面（sitemap）当前最新更新日期仍为 2026-12-25。
+
+### 文档与验证
+
+- README、SDK-GUIDE、examples 和 pom 版本更新为 1.1.7；README 补充戳一戳专项说明和示例，
+  SDK-GUIDE 补充 `Nudge` / `NudgeUser` 模型与用法。
+- 新增官方三个事件页面示例的解析回归测试，覆盖群/单聊 OpenID、昵称、`bot` / `is_you`、
+  非戳一戳消息、旧构造器兼容和缺失字段。
+- 全量测试 **360** 项，0 失败；Maven 打包、sources、javadoc 全部成功。
+
 ## 1.1.6 — 2026-12-29
 
 本版对齐官方 API v2 至 **2026-12-25**。官方在 2026-12-23 下线频道日程接口，并在

@@ -11,6 +11,7 @@ import com.xuanji.qqbot.json.Json;
 import com.xuanji.qqbot.model.message.ArkData;
 import com.xuanji.qqbot.model.message.MessageAttachment;
 import com.xuanji.qqbot.model.message.MessageScene;
+import com.xuanji.qqbot.model.message.Nudge;
 import com.xuanji.qqbot.model.message.User;
 
 import java.util.List;
@@ -36,7 +37,8 @@ public record MessagePayload(
         @JsonProperty("attachments") List<MessageAttachment> attachments,
         @JsonProperty("mentions") List<User> mentions,
         @JsonProperty("ark_data") ArkData arkData,
-        @JsonProperty("msg_elements") List<MsgElement> msgElements
+        @JsonProperty("msg_elements") List<MsgElement> msgElements,
+        @JsonProperty("nudge") Nudge nudge
 ) {
     /**
      * 从原始事件体解析内部模型。
@@ -54,7 +56,8 @@ public record MessagePayload(
      */
     public GroupMessageCreate toGroup(String envelopeId) {
         return new GroupMessageCreate(id, author, content, groupId, groupOpenid, unionGroupOpenid,
-                timestamp, messageType, messageScene, attachments, mentions, arkData, msgElements, envelopeId);
+                timestamp, messageType, messageScene, attachments, mentions, arkData, msgElements,
+                nudge, envelopeId);
     }
 
     /**
@@ -63,7 +66,8 @@ public record MessagePayload(
      */
     public GroupAtMessageCreate toGroupAt(String envelopeId) {
         return new GroupAtMessageCreate(id, author, content, groupId, groupOpenid, unionGroupOpenid,
-                timestamp, messageType, messageScene, attachments, mentions, arkData, msgElements, envelopeId);
+                timestamp, messageType, messageScene, attachments, mentions, arkData, msgElements,
+                nudge, envelopeId);
     }
 
     /**
@@ -72,6 +76,6 @@ public record MessagePayload(
      */
     public C2cMessageCreate toC2c(String envelopeId) {
         return new C2cMessageCreate(id, author, content, timestamp, messageType, messageScene,
-                attachments, arkData, msgElements, envelopeId);
+                attachments, arkData, msgElements, nudge, envelopeId);
     }
 }

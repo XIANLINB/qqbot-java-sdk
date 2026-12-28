@@ -9,16 +9,16 @@
 
 | 项目 | 说明 |
 |---|---|
-| 当前版本 | **1.1.6** |
-| 官方文档对齐 | **2026-12-25**（变更记录：2026-12-23 / 2026-12-25） |
+| 当前版本 | **1.1.7** |
+| 官方文档对齐 | **2026-12-25**（2026-12-29 复核页面级更新） |
 | 详细指南 | [SDK-GUIDE.md](SDK-GUIDE.md) |
 | 版本变更 | [CHANGELOG.md](CHANGELOG.md) |
 
-> **1.1.6 变更摘要**
+> **1.1.7 变更摘要**
 >
-> - 对齐 2026-12-23：频道日程相关接口已下线，SDK 方法标记 `@Deprecated` 并保留兼容。
-> - 对齐 2026-12-25：同步官方当前错误码描述与关键错误码提示。
-> - README 改为门面化排版，已下线事件、接口在本页保留删除线记录。
+> - 补齐单聊、群 @、群全量三个消息事件的戳一戳识别：`message_type=104` 与 `nudge.from/to/action`。
+> - 新增 `Nudge` / `NudgeUser` 模型，事件提供 `isNudge()`、`nudgeFrom()`、`nudgeTo()`、`nudgeAction()`；旧构造器保留。
+> - 复核 2026-12-25 其他页面级更新：群管理接口字段无变化，错误码描述已在 1.1.6 对齐。
 
 ## 文档目录
 
@@ -29,6 +29,7 @@
 | 群聊 | [群聊门面](#群聊门面) |
 | 频道 | [频道门面](#频道门面) |
 | 事件订阅与投递 | [公共事件与订阅](#公共事件与订阅) |
+| 戳一戳识别 | [戳一戳识别](#戳一戳识别) |
 | 富媒体 | [富媒体](#富媒体) |
 | 错误处理与重试 | [错误处理与重试](#错误处理与重试) |
 | 配置与兼容策略 | [配置参考](#配置参考) · [1.x 兼容策略](#1x-兼容策略) |
@@ -52,7 +53,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.6</version>
+    <version>1.1.7</version>
 </dependency>
 ```
 
@@ -82,7 +83,7 @@
 
 ## 单聊事件
 
-- ✅ 单聊消息 `C2C_MESSAGE_CREATE`
+- ✅ 单聊消息 `C2C_MESSAGE_CREATE`（含 `message_type=104` 戳一戳）
 - ✅ 添加好友 `FRIEND_ADD`
 - ✅ 删除好友 `FRIEND_DEL`
 - ✅ 接收机器人主动消息开启 `C2C_MSG_RECEIVE`
@@ -102,6 +103,7 @@
 - ✅ 单聊富媒体上传：URL、本地文件、Base64、`file_data`、分片上传
 - ✅ 单聊主动消息与被动回复配额保护
 - ✅ 获取用户基本信息、机器人信息
+- ✅ 戳一戳识别：`isNudge()`、`nudgeFrom()`、`nudgeTo()`、`nudgeAction()`（仅接收侧，官方暂无主动发送接口）
 
 ## 自动建议
 
@@ -128,8 +130,8 @@ bot.c2c().streamText(userOpenid, msgId, markdown, prompts);
 
 ## 群聊事件
 
-- ✅ 群聊 @ 消息 `GROUP_AT_MESSAGE_CREATE`
-- ✅ 群聊全量消息 `GROUP_MESSAGE_CREATE`
+- ✅ 群聊 @ 消息 `GROUP_AT_MESSAGE_CREATE`（含 `message_type=104` 戳一戳）
+- ✅ 群聊全量消息 `GROUP_MESSAGE_CREATE`（含 `message_type=104` 戳一戳）
 - ✅ 机器人加群 `GROUP_ADD_ROBOT`
 - ✅ 机器人退群 `GROUP_DEL_ROBOT`
 - ✅ 机器人主动消息开关变更 `GROUP_BOT_PROACTIVE_MSG_CHANGE`
@@ -163,6 +165,7 @@ bot.c2c().streamText(userOpenid, msgId, markdown, prompts);
 - ✅ 群禁言与全员禁言设置
 - ✅ 发送群富媒体：URL、本地文件、Base64、`file_data`、分片上传
 - ✅ 群主动消息与被动回复配额保护
+- ✅ 戳一戳识别：`isNudge()`、`nudgeFrom()`、`nudgeTo()`、`nudgeAction()`（仅接收侧，官方暂无主动发送接口）
 
 > 群成员相关事件和 `GROUP_JOIN_REQUEST` 使用独立 intent `GROUP_MEMBER_EVENT (1<<24)`，不在默认推荐集合中；需要显式订阅。群公告列表、群内状态接口涉及平台白名单/权限，未授权时按官方错误码处理。
 
@@ -299,6 +302,37 @@ bot.events().onUnknown(event -> {
 ```
 
 `UnknownEvent` 在 `dispatchEnvelope` 阶段生成，不改变已知事件类型；`READY`/`RESUMED` 仍为会话系统事件。
+
+## 戳一戳识别
+
+官方在 2026-12-25 更新了 `C2C_MESSAGE_CREATE`、`GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE` 三个事件页面，新增 `message_type=104`（戳一戳）、`content` 戳一戳文案和 `nudge` 对象。SDK 解析为 `Nudge` / `NudgeUser`：
+
+```java
+bot.events().onGroupAtMessageCreate(msg -> {
+    if (!msg.isNudge()) {
+        return;
+    }
+    Nudge nudge = msg.nudge();
+    NudgeUser from = msg.nudgeFrom();
+    NudgeUser to = msg.nudgeTo();
+
+    String action = msg.nudgeAction();               // 默认“戳一戳”
+    String fromOpenid = from.openid();               // 群聊优先 member_openid，单聊取 user_openid
+    String fromName = from.displayName();            // 群昵称优先，其次 username
+    boolean toCurrentBot = to.isSelf();              // 官方 is_you，Boolean.TRUE 时为 true
+});
+```
+
+| 模型 / 方法 | 说明 |
+|---|---|
+| `message_type=104` | 戳一戳消息；`Nudge.MESSAGE_TYPE` 提供同一常量 |
+| `Nudge` | `from`、`to`、`action` |
+| `NudgeUser` | `id`、`username`、`user_openid`、`member_openid`、`member_nickname`、`union_openid`、`bot`、`is_you` |
+| `isNudge()` | 是否为戳一戳；`message_type==104` 或存在 `nudge` 时为 `true` |
+| `nudgeFrom()` / `nudgeTo()` / `nudgeAction()` | 便捷访问；非戳一戳返回 `null` |
+| `displayName()` / `openid()` | 群聊优先 `member_nickname` / `member_openid`，单聊回退 `username` / `user_openid` |
+
+> 戳一戳当前只提供**接收识别**的官方字段；官方尚未提供机器人主动戳一戳的 REST 接口，SDK 不提供回戳 API。`bot` / `is_you` 为群聊字段，单聊缺失时 `isBot()` / `isSelf()` 返回 `false`；`nudge.to.isYou()` 保留官方 `Boolean` 访问器。
 
 ---
 
