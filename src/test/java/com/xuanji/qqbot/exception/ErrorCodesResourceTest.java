@@ -64,6 +64,9 @@ class ErrorCodesResourceTest {
         assertEquals(ErrorCodes.Category.PERMISSION, ErrorCodes.categoryOf(40012010));
         assertEquals(ErrorCodes.Category.MESSAGE, ErrorCodes.categoryOf(40093007));
         assertNotNull(ErrorCodes.meaning(40034128));
+        assertNotNull(ErrorCodes.hint(40034145));
+        assertNotNull(ErrorCodes.hint(40011036));
+        assertNotNull(ErrorCodes.hint(50015001));
     }
 
     /** entries() 按码升序，便于导出与版本 diff。 */
@@ -83,7 +86,7 @@ class ErrorCodesResourceTest {
      */
     @Test
     void tableRowCountIsPinned() {
-        assertEquals(302, ErrorCodes.size(),
+        assertEquals(306, ErrorCodes.size(),
                 "错误码表条目数变化：确认是官方表更新后，同步改本断言");
     }
 }

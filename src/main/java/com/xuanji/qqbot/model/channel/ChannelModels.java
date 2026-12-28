@@ -285,6 +285,7 @@ public final class ChannelModels {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonIgnoreProperties(ignoreUnknown = true)
+    @Deprecated
     public record Schedule(
             @JsonProperty("id") String id,
             @JsonProperty("name") String name,

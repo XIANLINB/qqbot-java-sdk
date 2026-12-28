@@ -396,26 +396,31 @@ public final class ChannelActions {
     }
 
     /** @param channelId 日程子频道 @param since 起始毫秒时间戳 @return 日程 */
+    @Deprecated
     public List<ChannelModels.Schedule> schedules(String channelId, Long since) {
         return channelApi.schedules(channelId, since);
     }
 
     /** @param channelId 日程子频道 @param scheduleId 日程 @return 日程 */
+    @Deprecated
     public ChannelModels.Schedule schedule(String channelId, String scheduleId) {
         return channelApi.schedule(channelId, scheduleId);
     }
 
     /** @param channelId 日程子频道 @param body 日程字段 @return 日程 */
+    @Deprecated
     public ChannelModels.Schedule createSchedule(String channelId, Map<String, Object> body) {
         return channelApi.createSchedule(channelId, body);
     }
 
     /** @param channelId 日程子频道 @param scheduleId 日程 @param body 日程字段 @return 日程 */
+    @Deprecated
     public ChannelModels.Schedule updateSchedule(String channelId, String scheduleId, Map<String, Object> body) {
         return channelApi.updateSchedule(channelId, scheduleId, body);
     }
 
     /** @param channelId 日程子频道 @param scheduleId 日程 */
+    @Deprecated
     public void deleteSchedule(String channelId, String scheduleId) {
         channelApi.deleteSchedule(channelId, scheduleId);
     }

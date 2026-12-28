@@ -1021,6 +1021,7 @@ public final class ChannelApi {
      * @param since     起始时间戳（毫秒），可 null
      * @return 日程列表
      */
+    @Deprecated
     public List<ChannelModels.Schedule> schedules(String channelId, Long since) {
         StringBuilder q = new StringBuilder();
         appendQuery(q, "since", since);
@@ -1035,6 +1036,7 @@ public final class ChannelApi {
      * @param scheduleId 日程 ID
      * @return 日程
      */
+    @Deprecated
     public ChannelModels.Schedule schedule(String channelId, String scheduleId) {
         return api.get("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId),
                 ChannelModels.Schedule.class);
@@ -1047,6 +1049,7 @@ public final class ChannelApi {
      * @param body      日程字段（name/start_timestamp/end_timestamp/jump_channel_id/remind_type…）
      * @return 日程
      */
+    @Deprecated
     public ChannelModels.Schedule createSchedule(String channelId, Map<String, Object> body) {
         Objects.requireNonNull(body, "body");
         return api.post("/channels/" + enc(channelId) + "/schedules",
@@ -1061,6 +1064,7 @@ public final class ChannelApi {
      * @param body       日程字段
      * @return 日程
      */
+    @Deprecated
     public ChannelModels.Schedule updateSchedule(String channelId, String scheduleId, Map<String, Object> body) {
         Objects.requireNonNull(body, "body");
         return api.patch("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId),
@@ -1073,6 +1077,7 @@ public final class ChannelApi {
      * @param channelId  日程子频道 ID
      * @param scheduleId 日程 ID
      */
+    @Deprecated
     public void deleteSchedule(String channelId, String scheduleId) {
         api.delete("/channels/" + enc(channelId) + "/schedules/" + enc(scheduleId), Void.class);
     }

@@ -7,9 +7,32 @@
 适用于 QQ 机器人开放平台 API v2 的 Java SDK。
 覆盖 QQ 单聊、群聊、频道（含子频道/频道私信）三个场景，提供 WebSocket/Webhook 事件接入、消息发送、群管理、频道管理、富媒体上传、Token 管理和 Spring Boot 可选集成。
 
-**当前版本：1.1.5**
-对齐官方 API v2 文档至 **2026-12-18**。
-接口说明与详细用法见 [SDK-GUIDE.md](SDK-GUIDE.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+| 项目 | 说明 |
+|---|---|
+| 当前版本 | **1.1.6** |
+| 官方文档对齐 | **2026-12-25**（变更记录：2026-12-23 / 2026-12-25） |
+| 详细指南 | [SDK-GUIDE.md](SDK-GUIDE.md) |
+| 版本变更 | [CHANGELOG.md](CHANGELOG.md) |
+
+> **1.1.6 变更摘要**
+>
+> - 对齐 2026-12-23：频道日程相关接口已下线，SDK 方法标记 `@Deprecated` 并保留兼容。
+> - 对齐 2026-12-25：同步官方当前错误码描述与关键错误码提示。
+> - README 改为门面化排版，已下线事件、接口在本页保留删除线记录。
+
+## 文档目录
+
+| 内容 | 入口 |
+|---|---|
+| 门面与能力总览 | [场景门面](#场景门面) |
+| 单聊 | [单聊门面](#单聊门面) |
+| 群聊 | [群聊门面](#群聊门面) |
+| 频道 | [频道门面](#频道门面) |
+| 事件订阅与投递 | [公共事件与订阅](#公共事件与订阅) |
+| 富媒体 | [富媒体](#富媒体) |
+| 错误处理与重试 | [错误处理与重试](#错误处理与重试) |
+| 配置与兼容策略 | [配置参考](#配置参考) · [1.x 兼容策略](#1x-兼容策略) |
+| 已下线能力 | [已下线能力记录](#已下线能力记录) |
 
 ---
 
@@ -29,7 +52,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.5</version>
+    <version>1.1.6</version>
 </dependency>
 ```
 
@@ -41,6 +64,15 @@
 - **兼容优先**：1.x 保留旧方法和旧构造器；已下线能力只标记废弃并保留兼容，不直接删除。
 - **凭证安全**：`Credentials`、Token、Webhook 签名和原始报文默认不进入日志；原始报文日志需显式开启并截断。
 - **显式重试语义**：1.x 默认保留旧重试策略；官方当前严格重试规则通过 `RetryPolicy.official()` 或 `xuanji.retry.mode: official` 显式启用。
+
+## 场景门面
+
+| 门面 | 入口 | 底层 API | 适用场景 |
+|---|---|---|---|
+| 单聊 | `bot.c2c()` | `bot.c2c().api()` | QQ 单聊、好友、流式、自动建议 |
+| 群聊 | `bot.groups()` | `bot.groups().api()` | 群消息、群管理与入群审批 |
+| 频道 | `bot.channels()` | `bot.channels().api()` | 频道/子频道、成员、身份组、权限、论坛、音频 |
+| 频道私信 | `bot.channels().dm()` / `bot.dm()` | `ChannelApi` | 频道私信会话 |
 
 ---
 
@@ -108,6 +140,8 @@ bot.c2c().streamText(userOpenid, msgId, markdown, prompts);
 - ✅ 群成员退出 `GROUP_MEMBER_REMOVE`
 - ✅ 用户申请加群 `GROUP_JOIN_REQUEST`
 - ✅ 订阅消息授权状态变更 `SUBSCRIBE_MESSAGE_STATUS`
+- ~~群消息接收开启 `GROUP_MSG_RECEIVE`~~ — 2026-12-18 已下线，合并至 `GROUP_BOT_RECV_SCOPE_CHANGE`
+- ~~群消息接收关闭 `GROUP_MSG_REJECT`~~ — 2026-12-18 已下线，合并至 `GROUP_BOT_RECV_SCOPE_CHANGE`
 
 > 官方 2026-12-18 已下线 `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT`，合并为 `GROUP_BOT_RECV_SCOPE_CHANGE`。SDK 仅保留旧事件的解码与订阅兼容，新接入不应使用旧事件。
 
@@ -210,8 +244,9 @@ bot.c2c().streamText(userOpenid, msgId, markdown, prompts);
 - ✅ 频道消息频率设置查询
 - ✅ 频道消息 Embed、Ark、图片、引用、自定义请求体
 - ✅ 表情表态、表态用户分页
-- ✅ 频道公告、精华消息
-- ✅ 频道日程查询、创建、修改、删除
+- ~~频道公告创建、删除~~ — 官方已下线，SDK 保留 `@Deprecated` 兼容
+- ✅ 精华消息
+- ~~频道日程查询、创建、修改、删除~~ — 2026-12-23 已下线，SDK 保留 `@Deprecated` 兼容
 - ✅ 论坛主题、帖子查询、发帖、删除
 - ✅ 音频控制、上麦、下麦
 - ✅ 频道私信创建、发送、撤回
@@ -294,7 +329,7 @@ FileInfo big = bot.groups().api().uploadChunked(
 
 ## 重试模式
 
-1.1.5 新增官方严格重试模式：
+官方严格重试模式（1.1.5 起）：
 
 ```java
 Bot bot = Bot.builder()
@@ -327,6 +362,7 @@ xuanji:
 - 业务错误依据响应体 `err_code` 判断，不依赖 `message` 文案。
 - `ApiException` 提供 `errCode`、`httpStatus`、`traceId`、`detail`、`hint`。
 - 常见错误码具有专门异常类型：`AuthException`、`PermissionException`、`RateLimitException`、`MessageStateException`、`MediaException`。
+- 内置 **306** 条错误码中文说明，已按官方 2026-12-25 当前描述同步；错误码表保留旧兼容项。
 - `trace_id` / `X-Tps-trace-ID` 自动进入异常和日志上下文；日志默认关闭原始报文。
 
 ---
@@ -365,12 +401,27 @@ xuanji:
 
 ---
 
+# 已下线能力记录
+
+> 为兼容已使用 1.1.x 的外部调用，SDK **不直接删除旧方法、旧事件或旧模型**；官方已下线能力仍可通过旧入口调用或解码，但会标记 `@Deprecated`，新接入不应使用。删除线表示该能力当前已不再建议使用。
+
+| 历史能力 | 官方下线时间 | SDK 当前处理 |
+|---|---|---|
+| ~~频道日程列表、详情、创建、修改、删除~~ | 2026-12-23 | `ChannelApi` / `ChannelActions` 对应方法保留并标记 `@Deprecated` |
+| ~~创建频道公告、删除频道公告~~ | 2026-12-18 补充下线标注 | 旧方法保留并标记 `@Deprecated` |
+| ~~群消息接收开启 `GROUP_MSG_RECEIVE`~~ | 2026-12-18 | 保留解码/订阅兼容；`EventCatalog.isOffline(...)` 返回 `true` |
+| ~~群消息接收关闭 `GROUP_MSG_REJECT`~~ | 2026-12-18 | 保留解码/订阅兼容；`EventCatalog.isOffline(...)` 返回 `true` |
+
+旧事件合并后的现行事件为 `GROUP_BOT_RECV_SCOPE_CHANGE`；频道公告的现行替代能力为精华消息等官方保留能力。
+
+---
+
 # 1.x 兼容策略
 
 - 不修改当前发布坐标、Java 17 基线和公共包名。
 - 现有方法、构造器、记录访问器不删除；已废弃能力保留兼容委托。
 - 新能力通过新方法、新 record 或 overload 增加；不把破坏默认行为的变更塞进 minor 版本。
-- 2026-12-18 下线的 `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 和频道公告创建/删除接口仅标记废弃并保留兼容。
+- 2026-12-18 下线的 `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT`、频道公告创建/删除接口，以及 2026-12-23 下线的频道日程接口，仅标记废弃并保留兼容。
 - 2.0.0 才集中移除废弃接口和切换大规模默认行为；迁移前请先固定版本并阅读 CHANGELOG。
 
 ## 许可

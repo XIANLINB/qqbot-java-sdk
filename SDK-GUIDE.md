@@ -1,6 +1,6 @@
 # qqbot-java-sdk 完全指南
 
-> 适用版本：**1.1.5**（JDK 17+；2026-12-23 对齐官方 API v2 至 2026-12-18）
+> 适用版本：**1.1.6**（JDK 17+；2026-12-29 对齐官方 API v2 至 2026-12-25）
 >
 > 目标：从整体结构、核心类、方法、收发流程，到实际接入方式，完整说明这个 SDK。
 
@@ -36,7 +36,7 @@
 <dependency>
     <groupId>io.github.xianlinb</groupId>
     <artifactId>qqbot-java-sdk</artifactId>
-    <version>1.1.5</version>
+    <version>1.1.6</version>
 </dependency>
 ```
 
